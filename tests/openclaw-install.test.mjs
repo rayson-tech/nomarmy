@@ -51,8 +51,14 @@ test("old-version repair installs exactly the one tested pin and verifies config
   // meta's plugin is nomArmy's own, versioned with nomArmy (its own test below).
   const result = await repairOpenclaw({ ...f, yes: true, vendors: ["codex", "claude"] });
   assert.equal(PINNED_OPENCLAW_VERSION, "2026.10.3");
+  // After an upgrade the plugins are set aside, Doctor migrates, and each is reinstalled and enabled again.
+  const aside = { description: "Set aside plugin codex while OpenClaw migrates", command: "openclaw", args: ["plugins", "disable", "codex"], optional: true };
+  const reinstall = { description: "Reinstall OpenClaw plugin codex for 2026.10.3", command: "openclaw", args: ["plugins", "install", "clawhub:@openclaw/codex@2026.10.3", "--force"], pluginId: "codex" };
+  const enable = { description: "Enable plugin codex", command: "openclaw", args: ["plugins", "enable", "codex"] };
+  const finish = { ...migrate, description: "Finish the plugin upgrades" };
+  const steps = [action, aside, { ...migrate, optional: true }, reinstall, enable, finish];
   assert.deepEqual(result, {
-    ok: true, actions: [action, migrate], changed: [action.description, migrate.description], checks: [
+    ok: true, actions: steps, changed: steps.map((s) => s.description), checks: [
       { id: "openclaw", ok: true, message: "OpenClaw 2026.10.3.", fix: "npm install -g openclaw@2026.10.3" },
       { id: "openclaw-plugin:codex", ok: true, message: "OpenClaw plugin codex 2026.10.3 is ready (built for 2026.10.3; OpenClaw is 2026.10.3).", fix: `openclaw plugins install clawhub:@openclaw/codex@${PINNED_OPENCLAW_VERSION} --force` },
       { id: "openclaw-migrations", ok: true, message: "No pending OpenClaw migrations.", fix: "openclaw update repair" },
@@ -60,20 +66,24 @@ test("old-version repair installs exactly the one tested pin and verifies config
   });
   assert.deepEqual(f.calls, [
     ["openclaw", ["--version"]], ["openclaw", ["plugins", "inspect", "codex", "--json"]],
-    ["npm", ["install", "-g", "openclaw@2026.10.3"]], ["openclaw", ["doctor", "--fix", "--non-interactive"]],
+    ["npm", ["install", "-g", "openclaw@2026.10.3"]], ["openclaw", ["plugins", "disable", "codex"]], ["openclaw", ["doctor", "--fix", "--non-interactive"]],
+    ["openclaw", ["plugins", "install", "clawhub:@openclaw/codex@2026.10.3", "--force"]], ["openclaw", ["plugins", "enable", "codex"]], ["openclaw", ["doctor", "--fix", "--non-interactive"]],
     ["openclaw", ["--version"]], ["openclaw", ["plugins", "inspect", "codex", "--json"]],
     ["openclaw", ["update", "status", "--json"]],
   ]);
-  assert.deepEqual(f.output.slice(0, 7), [
+  assert.deepEqual(f.output.slice(0, 11), [
     "Planned changes:",
     "  Upgrade OpenClaw to 2026.10.3: npm install -g openclaw@2026.10.3",
+    "  Set aside plugin codex while OpenClaw migrates: openclaw plugins disable codex",
     "  Migrate OpenClaw's state to the new release: openclaw doctor --fix --non-interactive",
+    "  Reinstall OpenClaw plugin codex for 2026.10.3: openclaw plugins install clawhub:@openclaw/codex@2026.10.3 --force",
+    "  Enable plugin codex: openclaw plugins enable codex",
+    "  Finish the plugin upgrades: openclaw doctor --fix --non-interactive",
     "Postflight checks (read-only):",
     "  openclaw --version",
     "  openclaw plugins inspect codex --json",
     "  openclaw update status --json",
   ]);
-  assert.equal(f.output.includes("Changed: Upgrade OpenClaw to 2026.10.3; Migrate OpenClaw's state to the new release."), true);
 });
 
 test("newer installed OpenClaw is reported without any install or downgrade", async () => {
@@ -87,7 +97,8 @@ test("newer installed OpenClaw is reported without any install or downgrade", as
 });
 
 test("missing codex after install fails with the exact plugin fix command", async () => {
-  const f = fixture({ plugin: false });
+  // At the tested release already, so no upgrade step reinstalls it first.
+  const f = fixture({ plugin: false, installed: "2026.10.3" });
   const result = await repairOpenclaw({ ...f, yes: true, vendors: ["codex"] });
   assert.equal(result.ok, false);
   assert.deepEqual(result.checks[1], {
@@ -450,11 +461,41 @@ test("an upgrade migrates OpenClaw's state before touching plugins, then again a
     return { ok: true, stdout: "" };
   };
   const result = await repairOpenclaw({ run, yes: true, vendors: ["codex"], target: "2026.11.10", print: () => {} });
-  assert.deepEqual(result.changed, ["Upgrade OpenClaw to 2026.11.10", "Migrate OpenClaw's state to the new release", "Update OpenClaw plugin codex 2026.11.3 to 2026.11.10", "Finish the plugin upgrades"]);
+  assert.deepEqual(result.changed, ["Upgrade OpenClaw to 2026.11.10", "Set aside plugin codex while OpenClaw migrates", "Migrate OpenClaw's state to the new release", "Update OpenClaw plugin codex 2026.11.3 to 2026.11.10", "Enable plugin codex", "Finish the plugin upgrades"]);
   assert.deepEqual(calls.filter((c) => /^npm|doctor --fix|plugins install/.test(c)), [
     "npm install -g openclaw@2026.11.10", "openclaw doctor --fix --non-interactive",
     "openclaw plugins install clawhub:@openclaw/codex@2026.11.10 --force", "openclaw doctor --fix --non-interactive",
   ]);
+});
+
+test("an upgrade sets the plugins aside so Doctor can migrate, then reinstalls even one the plan missed", async () => {
+  // OpenClaw 2026.11.13: Doctor wouldn't finish while the old codex plugin
+  // was enabled, so the retired key stayed, and the plugin install was
+  // refused on the invalid config. The plan before the upgrade had also
+  // listed no plugin update (its inspect failed), so nothing reinstalled it.
+  let current = "2026.11.3", codexOn = true, migrated = false, codexAt = "2026.11.3";
+  const calls = [];
+  const run = (command, args) => {
+    const line = `${command} ${args.join(" ")}`;
+    calls.push(line);
+    if (command === "npm") { current = "2026.11.13"; return { ok: true, stdout: "" }; }
+    if (args[0] === "--version") return { ok: true, stdout: `OpenClaw ${current}` };
+    if (args[0] === "doctor" && args[1] === "--fix") {
+      if (codexOn && codexAt !== current) return { ok: false, stdout: 'Plugin "codex" data/settings upgrade is unfinished' };
+      migrated = true; return { ok: true, stdout: "" };
+    }
+    if (line === "openclaw plugins disable codex") { codexOn = false; return { ok: true, stdout: "" }; }
+    if (line === "openclaw plugins enable codex") { codexOn = true; return { ok: true, stdout: "" }; }
+    if (args[0] === "plugins" && args[1] === "install") { if (!migrated) return { ok: false, stderr: "OpenClaw config is invalid" }; codexAt = current; return { ok: true, stdout: "" }; }
+    if (args[0] === "plugins" && args[1] === "inspect") return current === "2026.11.3" ? { ok: false, stderr: "timed out" } : { ok: true, stdout: JSON.stringify({ plugin: { id: "codex", enabled: codexOn, version: codexAt, builtWithOpenClawVersion: codexAt } }) };
+    if (line === "openclaw update status --json") return { ok: true, stdout: JSON.stringify({ migrationWarnings: [] }) };
+    return { ok: true, stdout: "" };
+  };
+  const result = await repairOpenclaw({ run, yes: true, vendors: ["codex"], target: "2026.11.13", print: () => {} });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(codexAt, "2026.11.13");
+  assert.equal(codexOn, true, "Codex is enabled again");
+  assert.deepEqual(result.changed, ["Upgrade OpenClaw to 2026.11.13", "Set aside plugin codex while OpenClaw migrates", "Migrate OpenClaw's state to the new release", "Reinstall OpenClaw plugin codex for 2026.11.13", "Enable plugin codex", "Finish the plugin upgrades"]);
 });
 
 test("nomArmy's own muse-cli plugin: installed from this package and kept at its version, whatever OpenClaw's release", () => {
