@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { openclawChannel, setOpenclawChannel, resolveOpenclawTarget, modelsToCheck, upgradeOpenclaw, skippedReleases } from "../lib/openclaw-channel.mjs";
+import { openclawChannel, setOpenclawChannel, resolveOpenclawTarget, modelsToCheck, upgradeOpenclaw, skippedReleases, newerOpenclawNote } from "../lib/openclaw-channel.mjs";
 import { PINNED_OPENCLAW_VERSION } from "../lib/openclaw-pin.mjs";
 
 const tmp = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nomarmy-channel-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
@@ -147,4 +147,11 @@ test("upgradeOpenclaw latest: when the new release migrated the state, a rollbac
   const r2 = await partway.go();
   assert.equal(r2.keptNewer, true);
   assert.deepEqual(partway.repairs.map((r) => r.target), [NEWER, PINNED_OPENCLAW_VERSION, NEWER]);
+});
+
+test("newerOpenclawNote: a model OpenClaw doesn't list may need a newer OpenClaw", () => {
+  assert.match(newerOpenclawNote({ installed: "OpenClaw 2026.11.3 (847611d)\n", latest: "2026.11.13\n" }), /OpenClaw 2026\.11\.3 may not know this model yet, and 2026\.11\.13 is out\. Run nomarmy doctor --fix/);
+  assert.equal(newerOpenclawNote({ installed: "OpenClaw 2026.11.13", latest: "2026.11.13" }), null);
+  assert.equal(newerOpenclawNote({ installed: "OpenClaw 2026.11.13", latest: "" }), null, "npm unreachable says nothing");
+  assert.equal(newerOpenclawNote({ installed: "", latest: "2026.11.13" }), null);
 });
