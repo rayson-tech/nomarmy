@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { autoUpdateDue, autoUpdateIssues, openclawAutoEnabled, outcomeOf, readAutoUpdateState, runAutoUpdate, setOpenclawAuto, takeUpdateLock, updateInProgress, updateInProgressProblem, AUTO_UPDATE_INTERVAL_MS, LOCK_STALE_MS } from "../lib/openclaw-auto-update.mjs";
+import { EventEmitter } from "node:events";
+import { autoUpdateDue, autoUpdateIssues, maybeStartAutoUpdate, resolveNomarmyBin, openclawAutoEnabled, outcomeOf, readAutoUpdateState, runAutoUpdate, setOpenclawAuto, takeUpdateLock, updateInProgress, updateInProgressProblem, AUTO_UPDATE_INTERVAL_MS, LOCK_STALE_MS } from "../lib/openclaw-auto-update.mjs";
 import { writeLease } from "../lib/slots.mjs";
 import { createJobRuntime } from "../lib/admission.mjs";
 import { deriveBudgets } from "../lib/budget.mjs";
@@ -123,4 +124,36 @@ test("admission refuses model jobs while OpenClaw updates; verification runs are
   assert.equal((await runtime.admit([{ task: "t", mode: "verify" }])).problems.includes(updating), false);
   updating = null;
   assert.deepEqual((await runtime.admit([{ task: "t", mode: "scout" }])).problems, []);
+});
+
+test("the copy coordinators run has no bin/: the update runs the CLI of the package it came from", (t) => {
+  const pkg = tmp(t), copy = tmp(t);
+  fs.mkdirSync(path.join(pkg, "bin")); fs.writeFileSync(path.join(pkg, "bin", "nomarmy.mjs"), "");
+  assert.equal(resolveNomarmyBin(pkg), path.join(pkg, "bin", "nomarmy.mjs"), "a checkout or the npm package runs its own");
+  assert.equal(resolveNomarmyBin(copy), null);
+  fs.writeFileSync(path.join(copy, "source.json"), JSON.stringify({ root: pkg, version: "0.1.0-beta.25" }));
+  assert.equal(resolveNomarmyBin(copy), path.join(pkg, "bin", "nomarmy.mjs"));
+});
+
+test("an update that can't start is recorded for health and waits a day, instead of failing silently", (t) => {
+  const stateRoot = tmp(t), leasesDir = path.join(stateRoot, "leases"), opts = { stateRoot, leasesDir, projectDir: stateRoot, channel: "latest", enabled: true, platform: "linux", alive };
+  let spawned = 0;
+  const spawn = () => { spawned++; const child = new EventEmitter(); child.unref = () => {}; setImmediate(() => child.emit("exit", 1)); return child; };
+  assert.equal(maybeStartAutoUpdate({ ...opts, nomarmyBin: path.join(stateRoot, "missing.mjs"), spawn, now: NOW }), false);
+  assert.equal(spawned, 0);
+  const state = readAutoUpdateState(stateRoot);
+  assert.equal(state.result.outcome, "failed");
+  assert.match(autoUpdateIssues(state)[0].detail, /couldn't find its own command/);
+  assert.equal(maybeStartAutoUpdate({ ...opts, nomarmyBin: null, spawn, now: NOW + 3600000 }), false, "not retried for a day");
+  return new Promise((resolve) => {
+    const bin = path.join(stateRoot, "nomarmy.mjs"); fs.writeFileSync(bin, "");
+    const later = NOW + AUTO_UPDATE_INTERVAL_MS;
+    assert.equal(maybeStartAutoUpdate({ ...opts, nomarmyBin: bin, spawn, now: later }), true);
+    setImmediate(() => setImmediate(() => {
+      const after = readAutoUpdateState(stateRoot);
+      assert.equal(after.lastAttempt, new Date(later).toISOString());
+      assert.match(after.result.failed, /exited with code 1/);
+      resolve();
+    }));
+  });
 });

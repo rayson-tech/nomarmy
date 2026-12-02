@@ -36,7 +36,7 @@ import { loadArmy, generalIdentity, generalVendorResolver, expandArmyRole, descr
 import { guideSection, readRoleGuide } from "../lib/role-guide.mjs";
 import { notify } from "../lib/notify.mjs";
 import { checkAndRecordHealth } from "../lib/health.mjs";
-import { maybeStartAutoUpdate } from "../lib/openclaw-auto-update.mjs";
+import { maybeStartAutoUpdate, resolveNomarmyBin } from "../lib/openclaw-auto-update.mjs";
 import { liveLeases, writeLease, pidAlive } from "../lib/slots.mjs";
 import { createRun, loadRun, runTotals, finishRun, resolveRunLimits, describeLoweredLimits } from "../lib/runs.mjs";
 import { agentDispatchFields, resolveAgentModel, agentProviderId, describeAgent } from "../lib/agents.mjs";
@@ -1081,7 +1081,7 @@ if (isMain) {
   // With them, about once a day, an automatic OpenClaw update when no job
   // runs (lib/openclaw-auto-update.mjs); it runs detached, outliving this session.
   const autoUpdate = () => {
-    try { maybeStartAutoUpdate({ stateRoot, leasesDir: leasesRoot, projectDir, nomarmyBin: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "nomarmy.mjs") }); }
+    try { maybeStartAutoUpdate({ stateRoot, leasesDir: leasesRoot, projectDir, nomarmyBin: resolveNomarmyBin(path.join(path.dirname(fileURLToPath(import.meta.url)), "..")) }); }
     catch { /* best-effort; health reports a stale OpenClaw */ }
   };
   setTimeout(() => { runHealth(); autoUpdate(); }, 60000).unref();

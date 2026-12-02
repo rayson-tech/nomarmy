@@ -52,6 +52,7 @@ import { recordProbeSuccess, parseOpenclawAuthProfiles, codexImportRecovery, api
 import { pruneJobRuntime } from "../lib/prune.mjs";
 import { gatewaySignInMethod, parseGatewayStatus } from "../lib/openclaw-gateway-route.mjs";
 import { SUBSCRIPTION_VENDORS, OPENCLAW_SIGN_IN_PRESETS, competingProviderProfiles, parseOpenclawVersion, versionAtLeast, parseCatalogModels, parseCliLoginStatus, probeOutcome, openclawSignInFailure, parseMuseAuthDescriptor } from "../lib/subscription-setup.mjs";
+import { newerOpenclawNote } from "../lib/openclaw-channel.mjs";
 import { PINNED_OPENCLAW_VERSION, pluginInstallArgs, repairOpenclaw, verifyOpenclaw, configuredSubscriptionVendors, bundledCatalogModels } from "../lib/openclaw-install.mjs";
 import { ensureOpenClawOnPath, ensureVendorClisOnPath } from "../lib/openclaw-path.mjs";
 import { THINKING_LEVELS } from "../lib/thinking.mjs";
@@ -3121,7 +3122,11 @@ function checkRoleModel(agentName, model) {
   // list let a Senti review fail 10 seconds in.
   if (probeWorker(provider, model)) return { status: listed.includes(model) ? "listed" : "probed", listed };
   const why = lastProbeFailure ? ` (${lastProbeFailure})` : "";
-  return { status: "failed", detail: `${listed.includes(model) ? "is listed in OpenClaw's catalog, but a real test call to it failed" : "isn't in OpenClaw's catalog and a real test call to it failed"}${why}`, listed };
+  let newer = null;
+  if (!listed.includes(model)) {
+    newer = newerOpenclawNote({ installed: runQuiet(openclawCmd(), ["--version"]).out, latest: runQuiet("npm", ["view", "openclaw@latest", "version"]).out });
+  }
+  return { status: "failed", detail: `${listed.includes(model) ? "is listed in OpenClaw's catalog, but a real test call to it failed" : "isn't in OpenClaw's catalog and a real test call to it failed"}${why}${newer ? `. ${newer}` : ""}`, listed };
 }
 
 // Which agent the General is. Global or local only: it describes the
