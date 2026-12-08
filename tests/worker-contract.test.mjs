@@ -2286,6 +2286,40 @@ test("resolveWorkerSandboxOverride: every job's config turns OpenClaw's memory s
   assert.equal(failed.agents.defaults.sandbox.docker.image, undefined);
 });
 
+test("resolveWorkerSandboxOverride: a profile with no sandbox section still runs the worker sandboxed, with no network", () => {
+  // A second OpenClaw profile that scripts/setup-sandbox.sh never ran on: no
+  // agents.defaults.sandbox at all, so OpenClaw's own default would run the
+  // worker's tools on the host.
+  const read = (ambient, image = DEFAULT_AGENT_IMAGE) => JSON.parse(fs.readFileSync(resolveWorkerSandboxOverride("/repo", makeRuntimeDir(), {
+    loadConfigFn: () => ({ found: false }), resolveSandboxImageFn: () => image,
+    ambientConfigPathFn: () => (ambient ? "/fake/openclaw.json" : null), readAmbientConfig: () => ambient,
+  }), "utf8"));
+  const expectEnforced = (written) => {
+    const sandbox = written.agents.defaults.sandbox;
+    assert.equal(sandbox.mode, "all");
+    assert.equal(sandbox.backend, "podman");
+    assert.equal(sandbox.scope, "session");
+    assert.equal(sandbox.workspaceAccess, "rw");
+    assert.equal(sandbox.docker.network, "none");
+    assert.equal(sandbox.docker.readOnlyRoot, true);
+    assert.equal(written.tools.exec.host, "auto");
+    assert.equal(written.tools.elevated.enabled, false);
+  };
+  expectEnforced(read({ auth: { kept: true } }));
+  expectEnforced(read(null));
+  // A profile that loosened the sandbox is tightened again, and its other keys survive.
+  const loose = { agents: { defaults: { sandbox: { mode: "off", docker: { network: "bridge", image: "custom:1", env: { A: "1" } } } } },
+    tools: { exec: { host: "gateway", pathPrepend: ["/opt/bin"] }, elevated: { enabled: true } } };
+  const tightened = read(loose);
+  expectEnforced(tightened);
+  assert.equal(tightened.agents.defaults.sandbox.docker.image, "custom:1", "the ambient default image is kept");
+  assert.equal(tightened.agents.defaults.sandbox.docker.env.A, "1");
+  assert.deepEqual(tightened.tools.exec.pathPrepend, ["/opt/bin"]);
+  assert.equal(loose.agents.defaults.sandbox.mode, "off", "the ambient config object itself is never modified");
+  // A non-default image and the muse-cli file policy keep the enforced sandbox too.
+  expectEnforced(read({}, "openclaw-nomarmy-coder-go:bookworm"));
+});
+
 test("resolveWorkerSandboxOverride: a non-default image clones the ambient config with the image swapped in", () => {
   const runtimeDir = makeRuntimeDir();
   const ambient = { agents: { defaults: { sandbox: { docker: { image: DEFAULT_AGENT_IMAGE, network: "none" } } } }, auth: { untouched: "left alone" } };
@@ -2333,7 +2367,7 @@ test("resolveWorkerSandboxOverride: a language with no PATH needs (Python) touch
     readAmbientConfig: () => ({}),
   });
   const written = JSON.parse(fs.readFileSync(result, "utf8"));
-  assert.equal(written.tools, undefined);
+  assert.equal(written.tools.exec.pathPrepend, undefined);
   assert.deepEqual(pathCalls, [["/repo", null]]);
 });
 

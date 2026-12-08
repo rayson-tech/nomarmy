@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { gatewayAgentSandboxOps, gatewaySandboxGaps } from "../lib/worker-sandbox.mjs";
 import { gatewayAgentId, gatewayAgentSettings, gatewayResultAsExecResult, runOnGateway, GATEWAY_AGENT_PREFIX, gatewayFailureLine, gatewaySignInMethod, openclawSignInCommand, parseGatewayStatus, leftoverGatewayAgents } from "../lib/openclaw-gateway-route.mjs";
 import { loginExpiryIssues } from "../lib/health.mjs";
 import { gatewayRouteIssues } from "../lib/health.mjs";
@@ -65,8 +66,26 @@ test("gatewayAgentSettings: the job's image, environment, PATH and privacy on th
     { path: `agents.entries.${id}.sandbox.docker.env`, value: { A: "1" } },
     { path: `agents.entries.${id}.tools.exec.pathPrepend`, value: ["/p"] },
     { path: `agents.entries.${id}.tools.fs`, value: { workspaceOnly: false } },
+    ...gatewayAgentSandboxOps(id),
   ]);
-  assert.deepEqual(gatewayAgentSettings(id, null), [{ path: `agents.entries.${id}.memory.search.enabled`, value: false }]);
+  assert.deepEqual(gatewayAgentSettings(id, null), [{ path: `agents.entries.${id}.memory.search.enabled`, value: false }, ...gatewayAgentSandboxOps(id)]);
+});
+
+test("gatewayAgentSettings: the agent runs sandboxed with no network even when the Gateway profile has no sandbox", () => {
+  const id = "nomarmy-job-x";
+  // No override at all, and one that tried to loosen the sandbox: both end sandboxed.
+  for (const override of [null, { agents: { defaults: { sandbox: { mode: "off", docker: { network: "bridge" } } } } }]) {
+    const ops = gatewayAgentSettings(id, override);
+    assert.deepEqual(gatewaySandboxGaps(id, ops), []);
+    const last = new Map(ops.map((op) => [op.path, op.value]));
+    assert.equal(last.get(`agents.entries.${id}.sandbox.mode`), "all");
+    assert.equal(last.get(`agents.entries.${id}.sandbox.docker.network`), "none");
+    assert.equal(last.get(`agents.entries.${id}.tools.elevated.enabled`), false);
+  }
+  // The gate itself: a later write that loosens a setting is caught, and so is a missing one.
+  const loosened = [...gatewayAgentSettings(id, null), { path: `agents.entries.${id}.sandbox.mode`, value: "off" }];
+  assert.match(gatewaySandboxGaps(id, loosened).join(), /sandbox\.mode \(is "off", needs "all"\)/);
+  assert.match(gatewaySandboxGaps(id, []).join(), /sandbox\.docker\.network \(is unset, needs "none"\)/);
 });
 
 test("gatewayResultAsExecResult: a Gateway turn in agent exec's shape, without OpenClaw's per-token price", () => {
