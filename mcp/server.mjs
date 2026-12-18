@@ -44,7 +44,7 @@ import { OUTCOMES, COORDINATOR_STATUS_BY_OUTCOME } from "../lib/outcomes.mjs";
 import { readUsageSnapshots, usageStatus, usageDisplayText, refreshStaleOverLimitReadings } from "../lib/usage-limits.mjs";
 import { modelRefusals } from "../lib/health.mjs";
 import { retryRefusedModelsInBackground } from "../lib/refusal-retry.mjs";
-import { podmanProblem, podmanVmStartedAt } from "../lib/podman-health.mjs";
+import { podmanDiskProblem, podmanProblem, podmanVmStartedAt } from "../lib/podman-health.mjs";
 import { restartNotice } from "../lib/install-freshness.mjs";
 import { requestJobStop, JOB_ID_RE } from "../lib/openclaw-run.mjs";
 import { loadJobRecords, gatedJobs, computeStats, formatStats, formatStatsSummary, parseSince, resolveRepo, agentLookup } from "../lib/stats.mjs";
@@ -1039,9 +1039,15 @@ if (isMain) {
     return note ? { ...loaded, contractNote: note } : loaded;
   } }));
   // A healthy answer is reused for 20 seconds, so a batch doesn't ask Podman per job.
-  let podmanOkUntil = 0;
+  let podmanOkUntil = 0, diskOkUntil = 0;
   podmanChecks = {
-    problem: () => { if (Date.now() < podmanOkUntil) return null; const p = podmanProblem(); if (!p) podmanOkUntil = Date.now() + 20000; return p; },
+    // Free disk is read once a minute at most (it's an ssh into the VM).
+    problem: () => {
+      if (Date.now() < podmanOkUntil) return null;
+      const p = podmanProblem() ?? (Date.now() < diskOkUntil ? null : podmanDiskProblem());
+      if (!p) { podmanOkUntil = Date.now() + 20000; diskOkUntil = Math.max(diskOkUntil, Date.now() + 60000); }
+      return p;
+    },
     vmStartedAt: () => podmanVmStartedAt(),
   };
   // Warm the budget from the profile or the running llama-server. Not awaited:

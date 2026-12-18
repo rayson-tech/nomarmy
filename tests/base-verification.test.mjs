@@ -90,7 +90,8 @@ test("real detached base comparison classifies all verdicts and keeps the job by
     ["different reason", failed(py(undefined, "AssertionError: new bug")), failed(), "fail", [], ["tests/a.py::test_old"]],
     ["unknown", failed("unknown failure"), failed(), "fail", [], []],
     ["count mismatch", failed(py().replace("1 failed", "2 failed")), failed(), "fail", [], []],
-    ["base passed", failed(), { status: "pass" }, "fail", [], []],
+    // A passing base: every job failure is the job's own, named as such.
+    ["base passed", failed(), { status: "pass" }, "fail", [], ["tests/a.py::test_old"]],
     ["base unavailable", failed(), { status: "not_run" }, "fail", [], []],
     ["different command", failed(), { ...failed(), failureEvidence: { ...evidence(py()), command: "different test command" } }, "fail", ["tests/a.py::test_old"], []],
     ["different policy", failed(), { ...failed(), environment: { ...env, fingerprint: "changed" } }, "fail", ["tests/a.py::test_old"], []],
@@ -112,15 +113,17 @@ test("real detached base comparison classifies all verdicts and keeps the job by
     const result = await f.flow.compareWithBase(context, job);
     assert.equal(result.status, status, name);
     assert.deepEqual(result.baseComparison, { baseSha: f.baseSha, cached: false, baseStatus: base.status, classification: status === "pass" ? "preexisting" : "failure",
-      jobPassedCount: job.failureEvidence?.passedCount ?? null, basePassedCount: base.failureEvidence?.passedCount ?? null,
-      reason: !job.failureEvidence || !base.failureEvidence
+      jobPassedCount: job.failureEvidence?.passedCount ?? null, basePassedCount: base.status === "pass" ? null : base.failureEvidence?.passedCount ?? null,
+      reason: base.status === "pass" ? null : !job.failureEvidence || !base.failureEvidence
         ? `missing or unparseable passed count (job: ${job.failureEvidence?.passedCount ?? "unknown"}, base: ${base.failureEvidence?.passedCount ?? "unknown"})` : null,
       preexistingFailures, newFailures }, name);
     assert.equal(count, 1); assert.equal(fs.existsSync(snapshot), false);
     assert.equal(fs.readFileSync(path.join(context.cwd, "code.py"), "utf8"), "value = 2\n");
     assert.equal(result.issues.length, 1);
     if (status === "pass") assert.equal(result.issues[0], `1 tests already failing on the base: ${preexistingFailures[0]}`);
-    if (newFailures.length) assert.equal(result.issues[0], `base comparison kept verification failed (${base.status}): new failures: ${newFailures.join(", ")}`);
+    if (newFailures.length) assert.equal(result.issues[0], base.status === "pass"
+      ? `base comparison kept verification failed: the base passes, so these failures are the job's: ${newFailures.join(", ")}`
+      : `base comparison kept verification failed (${base.status}): new failures: ${newFailures.join(", ")}`);
   }
 });
 
