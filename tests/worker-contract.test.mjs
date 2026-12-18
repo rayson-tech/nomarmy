@@ -1629,6 +1629,31 @@ test("makeIdleDiffTick: waiting on one long command doesn't count toward the 3x 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// A real Senti job: Codex spent five minutes on one response after a line of
+// commentary, writing nothing until it finished, and was stopped at 1x.
+test("makeIdleDiffTick: a model mid-response isn't idle, but its wait counts toward the 3x cap", async () => {
+  const dir = await initTempGitRepo();
+  try {
+    let modelTurnOpen = true;
+    const tick = makeIdleDiffTick(dir, { idleMs: 1000, minElapsedMs: 0, activity: async () => ({ events: 7, toolInFlight: false, modelTurnOpen }) });
+    fs.writeFileSync(path.join(dir, "a.txt"), "changed");
+    assert.equal((await tick(0)).stop, false);
+    assert.equal((await tick(1500)).stop, false, "quiet for 1.5x the limit, but the model owes a response");
+    assert.equal((await tick(2900)).stop, false);
+    const capped = await tick(3100);
+    assert.equal(capped.stop, true, "a turn that never ends is still stopped");
+    assert.match(capped.detail, /while the worker kept working \(3x the idle limit\)/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  // Without the signal, the same silence stops at the plain limit (the old behavior).
+  const dir2 = await initTempGitRepo();
+  try {
+    const tick = makeIdleDiffTick(dir2, { idleMs: 1000, minElapsedMs: 0, activity: async () => ({ events: 7, toolInFlight: false, modelTurnOpen: false }) });
+    fs.writeFileSync(path.join(dir2, "a.txt"), "changed");
+    await tick(0);
+    assert.equal((await tick(1500)).stop, true);
+  } finally { fs.rmSync(dir2, { recursive: true, force: true }); }
+});
+
 test("makeIdleDiffTick: with activity, a worker that's gone quiet still stops at the plain idle limit", async () => {
   const dir = await initTempGitRepo();
   try {

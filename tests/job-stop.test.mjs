@@ -48,7 +48,7 @@ test("the stop-request tick ends a worker, and a requested stop isn't a timeout 
   const tick = makeStopRequestTick(dir);
   assert.deepEqual(await tick(0), { stop: false });
   fs.writeFileSync(path.join(dir, STOP_REQUEST_FILE), "{}");
-  assert.deepEqual(await tick(0), { stop: true, reason: "stopped" });
+  assert.deepEqual(await tick(0), { stop: true, reason: "stopped", detail: "stop requested, no reason given" });
   await assert.rejects(run(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { onTick: async () => ({ stop: true, reason: "stopped" }), tickMs: 50 }),
     (error) => { assert.equal(error.stopReason, "stopped"); assert.equal(error.timedOut, false); return true; });
   await assert.rejects(run(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { onTick: async () => ({ stop: true, reason: "idle_diff" }), tickMs: 50 }),
