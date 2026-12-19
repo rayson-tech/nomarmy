@@ -65,7 +65,8 @@ test("single-ecosystem recipes preserve installers and resolution fallbacks", (t
   // recipe itself must be byte-for-byte the same.
   assert.equal(n.dockerfile.replace("USER root\n# harness: node\n", ""), images.dependencyDockerfile({ nodeFiles: Object.keys(nodeFiles), nodePackages: ["."] }));
   const p = images.composeSandboxImage(python, config);
-  assert.equal(p.dockerfile.replace("USER root\n# harness: python\n", ""), images.dependencyDockerfile({ requirements: ["custom.txt"] }));
+  assert.match(p.dockerfile, /pip install --no-cache-dir mypy==[\d.]+ crosshair-tool==[\d.]+ z3-solver==[\d.]+ .*\|\| touch \/opt\/.nomarmy-tools-install-failed/);
+  assert.equal(p.dockerfile.replace("USER root\n# harness: python\n", "").replace(images.pythonToolsLayer() + "\n", ""), images.dependencyDockerfile({ requirements: ["custom.txt"] }));
   assert.deepEqual(p.files, [{ source: "custom.txt", destination: "py/req-0.txt" }]);
   assert.deepEqual(p.pathEntries, []);
   const shrinkwrap = repo(t, { "package.json": "{}", "npm-shrinkwrap.json": "{}" });

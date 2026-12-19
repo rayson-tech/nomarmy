@@ -229,7 +229,7 @@ async function implement(t, { trustMap = null, config = null, workerConfig = con
       if (workerFails) throw new Error("synthetic worker failure");
       return { provider: workerProvider, final: "STATUS: done\nTESTS: pass\nNOT_DONE: none\nNOTE: implemented" };
     },
-    ...flow, verificationFlow: flow, repoPolicy: () => ({}), buildMetrics: () => ({}), recordedBudgets: () => ({}),
+    ...flow, verificationFlow: flow, repoPolicy: () => ({ strict_checks: "off" }), buildMetrics: () => ({}), recordedBudgets: () => ({}),
     resolveReasoningApplied: () => "off", execution: {}, budgetState: { budgets: { report: { implement: 256 } } },
   });
   const result = await executor.executeJob({ task, stakes, trustAdmission, jobId: "trust-job" });

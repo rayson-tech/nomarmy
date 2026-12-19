@@ -191,7 +191,7 @@ test("runner preserves parsed evidence and pins image and policy for the base", 
   });
   f.flow.registerVerificationRunner(runner);
   const job = await f.flow.runIndependentVerification(context);
-  assert.deepEqual(job.failureEvidence, { command: "pytest", exitCode: 1, complete: true, format: "pytest", passedCount: 100, failures: [{ id: "tests/a.py::test_old", reason: "AssertionError: old bug" }] });
+  assert.deepEqual(job.failureEvidence, { command: "pytest", exitCode: 1, complete: true, format: "pytest", passedCount: 100, failures: [{ id: "tests/a.py::test_old", reason: "AssertionError: old bug", context: "" }] });
   const result = await f.flow.compareWithBase(context, job);
   assert.equal(result.status, "pass"); assert.equal(calls.length, 2);
   assert.equal(calls[0].image, "fixture:default"); assert.equal(calls[1].image, calls[0].image);
@@ -259,12 +259,15 @@ test("preexisting regression gate requires complete runner evidence with a new f
   const f = fixture(t), context = workerTree(f);
   const onlyOld = "reverted run failed only on tests already failing on the base -- no test demonstrably catches this regression";
   const incomplete = "cannot rule out that the reverted run failed only on tests already failing on the base: failure evidence could not be parsed completely";
-  const caught = "reverting the production change failed a test not already failing on the base -- a test catches this regression";
+  const caught = (ids) => `reverting the production change failed a test on what the code does (${ids}) -- a test catches this regression; those tests were not already failing on the base`;
+  const gone = "reverting the production change failed only because the tests could no longer load or reach the code (tests/a.py::test_new): that shows the tests reach the new code, not that they check what it does";
   const cases = [
     ["old only", py(), {}, "fail", onlyOld],
     ["same id different reason", py(undefined, "AssertionError: changed"), {}, "fail", onlyOld],
-    ["old and new", py(["tests/a.py::test_old", "tests/a.py::test_new"]), {}, "pass", caught],
-    ["new only", py(["tests/a.py::test_new"]), {}, "pass", caught],
+    ["old and new", py(["tests/a.py::test_old", "tests/a.py::test_new"]), {}, "pass", caught("tests/a.py::test_new")],
+    ["new only", py(["tests/a.py::test_new"]), {}, "pass", caught("tests/a.py::test_new")],
+    // The revert removed code the test imports: it reaches the code, nothing more.
+    ["new only, code gone", py(["tests/a.py::test_new"], "ModuleNotFoundError: No module named 'code'"), {}, "pass", gone],
     ["unknown output", "pytest crashed", {}, "fail", incomplete],
     ["incomplete count", py(["tests/a.py::test_new"]).replace("1 failed", "2 failed"), {}, "fail", incomplete],
     ["truncated output", py(["tests/a.py::test_new"]) + "\n[nomarmy] output truncated", {}, "fail", incomplete],
@@ -287,7 +290,9 @@ test("preexisting regression gate requires complete runner evidence with a new f
         classification: "preexisting", preexistingFailures: ["tests/a.py::test_old"], newFailures: [],
       } },
     });
-    assert.deepEqual(Object.keys(result).sort(), ["basis", "detail", "rawRerunStatus", "reason", "status"], name);
+    const keys = status !== "pass" ? [] : reason === gone ? ["attribution", "weak"] : ["attribution", "caughtBy"];
+    assert.deepEqual(Object.keys(result).sort(), ["basis", "detail", "rawRerunStatus", "reason", "status", ...keys].sort(), name);
+    if (reason === gone) assert.equal(result.weak, true, name);
     assert.equal(result.status, status, name);
     assert.equal(result.rawRerunStatus, "fail", name);
     assert.equal(result.reason, reason, name);

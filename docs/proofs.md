@@ -110,4 +110,4 @@ An acceptance criterion that's met also reports how strong its evidence is, stro
 - **tested**: example tests or commands.
 - **manual**: only a manual check.
 
-For code that isn't proved, property-based tests are the realistic middle ground: Hypothesis for Python, fast-check for TypeScript. Strict type checking (`tsc --strict --noEmit`, `mypy --strict`) belongs in a verification profile too, as one more command that must pass.
+For ordinary code, nomArmy also checks a refactor against the base commit with CrossHair, and refuses new type errors and suppressions; see [What else nomArmy checks](your-repo.md#what-else-nomarmy-checks). For code that isn't proved, property-based tests are the realistic middle ground: Hypothesis for Python, fast-check for TypeScript. Strict type checking (`tsc --strict --noEmit`, `mypy --strict`) belongs in a verification profile too, as one more command that must pass.

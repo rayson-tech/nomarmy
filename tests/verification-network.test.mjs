@@ -311,7 +311,9 @@ test('security: regression reached hosts and log merge into parent evidence', as
     network: context.jobId.endsWith('-regression-check') ? second : first, output: context.jobId.endsWith('-regression-check') ? 'api.stripe.com:80 connected' : 'dev-12345.okta.com:443 connected' }));
   const original = await flow.runIndependentVerification({ cwd, jobId: 'job', profile: 'quick' });
   const regression = await flow.runRegressionCheck({ cwd, jobId: 'job', productionFiles: ['new.mjs'], nameStatus: [{ status: 'A', path: 'new.mjs' }], profile: 'quick', verificationResult: original });
-  assert.deepEqual(Object.keys(regression).sort(), ['basis', 'detail', 'issues', 'log', 'network', 'rawRerunStatus', 'reason', 'status']);
+  // The fixture's output can't be itemized, so the revert result is weak
+  // (lib/failure-attribution.mjs): the job settles it with planted mistakes.
+  assert.deepEqual(Object.keys(regression).sort(), ['attribution', 'basis', 'detail', 'issues', 'log', 'network', 'rawRerunStatus', 'reason', 'status', 'weak']);
   assert.equal(regression.status, 'pass');
   assert.deepEqual(regression.network, second);
   assert.deepEqual(original.network.reached, ['dev-12345.okta.com:443', 'api.stripe.com:80']);
