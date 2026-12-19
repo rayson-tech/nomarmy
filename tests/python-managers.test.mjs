@@ -86,7 +86,9 @@ test("Python precedence, explicit override and unchanged requirements recipe", (
   const config = { environment: { python: { requirements: ["requirements.txt"] } } };
   assert.deepEqual(images.pythonRequirementsFor(dir, config), ["requirements.txt"]);
   const overridden = images.composeSandboxImage(dir, config);
-  assert.equal(overridden.dockerfile.replace("USER root\n# harness: python\n", ""), images.dependencyDockerfile({ requirements: ["requirements.txt"] }));
+  // nomArmy's Python checkers come first; the installer recipe is unchanged.
+  assert.ok(overridden.dockerfile.includes(images.pythonToolsLayer() + "\n"));
+  assert.equal(overridden.dockerfile.replace("USER root\n# harness: python\n", "").replace(images.pythonToolsLayer() + "\n", ""), images.dependencyDockerfile({ requirements: ["requirements.txt"] }));
   assert.deepEqual(overridden.pathEntries, []);
   fs.unlinkSync(path.join(dir, "pyproject.toml"));
   assert.deepEqual(images.composeSandboxImage(dir), overridden);

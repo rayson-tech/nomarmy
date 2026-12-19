@@ -27,6 +27,8 @@ mutation:
   max_seconds: 300   # stop after this, whatever's left
 ```
 
+Without this setting, nomArmy still plants up to three mistakes when the revert check can't tell whether a test checks the new code (see [What else nomArmy checks](your-repo.md#what-else-nomarmy-checks)). A mutant that stops the code from loading counts as inconclusive, not caught.
+
 After verification passes on a diff that changed code, nomArmy plants small mistakes in the lines the worker changed, one at a time (`<` to `<=`, `&&` to `||`, `true` to `false`, `18` to `19`), and reruns the job's verification profile on each. Every one should fail. One that still passes means no test checks what that line does, and the job is flagged with the exact line and change:
 
 ```

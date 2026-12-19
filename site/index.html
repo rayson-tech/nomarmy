@@ -25,7 +25,9 @@
         <li>The nom works in its own git worktree, in a Podman sandbox with no network and no host credentials.</li>
         <li>nomArmy reads the real diff from git, not the nom's description of it.</li>
         <li>It runs your verification profile itself, in a fresh sandbox.</li>
-        <li>It reverts the production change and reruns the tests: a test that still passes proves nothing, so the job goes to review.</li>
+        <li>It reverts the production change and reruns the tests: a test that still passes proves nothing, so the job goes to review. A failure counts only when a test failed on what the code does.</li>
+        <li>It refuses new type errors, new suppressions like <code># type: ignore</code>, and weakened checker settings, comparing with the base so existing errors can stay.</li>
+        <li>It compares a Python refactor with the base using symbolic execution, and refuses one that behaves differently.</li>
         <li>It blocks on secrets, and flags tests made to pass and code nothing calls.</li>
         <li>For code under a proof checker, it refuses proofs skipped with escape hatches like <code>sorry</code> and contracts the build weakened, and records the job as proved.</li>
         <li>Only then does it commit, on the nom's own branch. It never merges into yours.</li>

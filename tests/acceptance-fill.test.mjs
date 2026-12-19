@@ -251,7 +251,7 @@ test("implement executor persists criterion IDs and proposals from its full-cont
     "general", "version", "jobId", "workerId", "mode", "projectDir", "worktree", "branch", "startedAt", "finishedAt",
     "objective", "acceptance", "criteria", "contract", "trust", "acceptanceProposals", "verificationProfile", "outcome", "recovered", "recoveryAttempted",
     "reportRecoveryAttempted", "reportRecovered", "reviewRequired", "coordinatorStatus", "issues", "runnerNotes", "reportValidation",
-    "independentVerification", "regressionCheck", "testSelectionRisk", "unwiredDefinitions", "testChanges", "metrics",
+    "independentVerification", "regressionCheck", "strictChecks", "testSelectionRisk", "unwiredDefinitions", "testChanges", "metrics",
     "worktreePointerBefore", "worktreePointerAfterWorker", "worktreeRetained", "commit", "gitBeforeCoordinatorCommit", "git", "worker",
     "workerError", "workerStopReason", "budgets", "timeBudget", "timing", "requestedProfile", "requestedReasoning", "reasoningApplied",
   ].sort());
