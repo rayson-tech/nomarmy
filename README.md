@@ -52,6 +52,7 @@ Stuck? `nomarmy doctor` checks the machine and `nomarmy health` checks everythin
    - runs your verification profile in a fresh sandbox
    - reverts the production change and reruns the tests: a test that still passes proves nothing, so the job goes to review instead of being committed
    - blocks on secrets, and flags tests made to pass (new skips, stubbed imports) and code nothing calls
+   - for code under a proof checker (Lean, Dafny, Verus, Rattle), refuses escape hatches like `sorry` and contracts the build weakened, and records the job as **proved**
 5. Only then does it commit, on the nom's own branch. It never merges into yours: reviewing and integrating stay with the General, and with you.
 
 Failing verification stays failed, unconditionally. A malformed report isn't automatically a failure: if the repository changed, nomArmy verifies independently and may recover the work. And the checks aren't the General's to waive: a repo's `.nomarmy.yml` policy (on by default for new repos) makes verification and the revert check mandatory for every job.
@@ -67,7 +68,7 @@ Failing verification stays failed, unconditionally. A malformed report isn't aut
 - **Agents** say where a job can run: an API key, your own Claude, ChatGPT, Muse Code or Grok subscription (or another OpenClaw provider), or a local model on llama.cpp.
 - **The army** says which role runs on which agent: Sr and Jr devs build, a security analyst and a data architect review, a PM checks the plan, a PO accepts.
 - **`/feature`** runs a whole feature end to end, from plan through build, review and acceptance, and hands you a branch to merge.
-- **Harnesses** give each repo the right sandbox: Go, Rust, Python and Node (mixed repos too), Playwright browser tests, and fake services like a mock login server, all offline. [Adding one](https://github.com/rayson-tech/nomarmy/blob/main/CONTRIBUTING.md#adding-a-harness) never touches core code.
+- **Harnesses** give each repo the right sandbox: Go, Rust, Python, Node and Lean (mixed repos too), Playwright browser tests, and fake services like a mock login server, all offline. [Adding one](https://github.com/rayson-tech/nomarmy/blob/main/CONTRIBUTING.md#adding-a-harness) never touches core code.
 
 **What you get is work you don't have to take on faith**, not cheaper work. Delegating costs the General tokens too, for briefing and review: on small, already-diagnosed tickets we measured 4 to 8 times more of the General's tokens than fixing the bug directly, with break-even around 150 lines of context a fix needs to read ([the measurements](https://github.com/rayson-tech/nomarmy/blob/main/docs/experiments/2026-09-20-model-bakeoff-and-economics.md)). It pays off on bigger tickets, parallel work, and anywhere you'd otherwise trust an agent's say-so.
 
@@ -84,6 +85,7 @@ Developed and maintained by Rayson Technologies. This is a beta (`0.1.0-beta`): 
 | [Agents and the army](https://github.com/rayson-tech/nomarmy/blob/main/docs/agents-and-army.md) | Where a job can run, who does what, usage limits, picking an agent |
 | [`/feature` runs](https://github.com/rayson-tech/nomarmy/blob/main/docs/feature-runs.md) | A feature end to end, and watching what nomArmy is doing |
 | [Your repository](https://github.com/rayson-tech/nomarmy/blob/main/docs/your-repo.md) | `.nomarmy.yml`, verification, dependencies, private registries, what nomArmy checks |
+| [Proofs](https://github.com/rayson-tech/nomarmy/blob/main/docs/proofs.md) | Proof checkers as verification, spec-first jobs, escape hatches, evidence strength |
 | [Validators](https://github.com/rayson-tech/nomarmy/blob/main/docs/validators.md) | Optional deeper checks: mutation testing, Jev, a model judge |
 | [Harnesses](https://github.com/rayson-tech/nomarmy/blob/main/docs/harnesses.md) | Ecosystem registry, detection, network levels, and requirements |
 | [Configuration](https://github.com/rayson-tech/nomarmy/blob/main/docs/configuration.md) | Settings, swapping the local model, sizing, admission |

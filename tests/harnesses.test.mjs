@@ -65,7 +65,7 @@ test("registry loads built-ins and opt-in mock and ignores template", () => {
   const result = loadHarnesses();
   assert.deepEqual(Object.keys(result).sort(), ["harnesses", "problems"]);
   assert.deepEqual(result.problems, []);
-  assert.deepEqual(Object.keys(result.harnesses).sort(), ["browser-playwright", "go", "mock-oidc", "node", "python", "rust"]);
+  assert.deepEqual(Object.keys(result.harnesses).sort(), ["browser-playwright", "go", "lean", "mock-oidc", "node", "python", "rust"]);
   for (const [name, spec] of Object.entries(result.harnesses)) {
     assert.equal(spec.name, name);
     if (name === "mock-oidc") {

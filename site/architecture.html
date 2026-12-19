@@ -28,6 +28,10 @@
       <p>After a job finishes, the coordinator reads the Git diff between the base commit and the new commit. The diff shows exactly what changed, and the coordinator uses the diff to validate the worker's claim.</p>
     </section>
     <section class="core-idea">
+      <h2>Contracts as evidence</h2>
+      <p>For code checked by a proof checker, one job writes the contracts and marks the holes another job fills. The coordinator freezes every line outside the holes, refuses escape hatches the checker would accept without a proof (such as <code>sorry</code>), and records the build as proved only when the checker passes. A proof guarantees only what the contracts say, so the contracts are what a person reviews.</p>
+    </section>
+    <section class="core-idea">
       <h2>Scout citations</h2>
       <p>Scouts are read-only workers that answer research questions a deterministic tool can't. Every claim carries a citation <code>[path:line]</code> that the coordinator resolves to the exact file and line in the committed code, ensuring the claim can be independently verified.</p>
     </section>

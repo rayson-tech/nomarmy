@@ -3809,8 +3809,8 @@ async function cmdAcceptance() {
       result.criteria.forEach((criterion, criterionIndex) => {
         const failed = ["broken", "missing"].includes(criterion.status);
         const label = failed ? c.red(criterion.status.toUpperCase())
-          : criterion.status === "met" ? c.green("met") : c.yellow(criterion.status);
-        const detail = criterion.failures.map((failure) => failure.command ?? `${failure.file}: ${failure.test}`).join("; ")
+          : criterion.status === "met" ? c.green(["proved", "property"].includes(criterion.strength) ? `met (${criterion.strength})` : "met") : c.yellow(criterion.status);
+        const detail = criterion.failures.map((failure) => failure.proof ? `${failure.proof}: ${failure.detail}` : failure.command ?? `${failure.file}: ${failure.test}`).join("; ")
           || (criterion.status === "unproven" ? criterion.note ?? contracts[index].criteria[criterionIndex].note ?? "" : "");
         const manual = criterion.status === "met" && criterion.manual?.length
           ? ` (manual: ${criterion.manual.map((ref) => `${ref.checked_by}, ${ref.date}`).join("; ")})` : "";
