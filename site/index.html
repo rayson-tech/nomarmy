@@ -27,6 +27,7 @@
         <li>It runs your verification profile itself, in a fresh sandbox.</li>
         <li>It reverts the production change and reruns the tests: a test that still passes proves nothing, so the job goes to review.</li>
         <li>It blocks on secrets, and flags tests made to pass and code nothing calls.</li>
+        <li>For code under a proof checker, it refuses proofs skipped with escape hatches like <code>sorry</code> and contracts the build weakened, and records the job as proved.</li>
         <li>Only then does it commit, on the nom's own branch. It never merges into yours.</li>
       </ul>
     </section>
@@ -48,7 +49,8 @@ nomarmy setup</code></pre>
         <li><strong>Agents</strong> - Jobs run on an API key, your own Claude, ChatGPT, Muse Code or Grok subscription, or a local model</li>
         <li><strong>The army</strong> - Roles (devs, security analyst, data architect, PM, PO) on the agents you choose</li>
         <li><strong><code>/feature</code></strong> - A whole feature from plan through build, review and acceptance, handed back as a branch</li>
-        <li><strong>Harnesses</strong> - Go, Rust, Python, Node and mixed repos, Playwright browser tests and fake services, all offline</li>
+        <li><strong>Proofs</strong> - Spec-first jobs freeze the contracts, a second job proves them, and nomArmy checks nothing was skipped: Lean, Dafny, Verus, Rattle (<a href="https://github.com/rayson-tech/nomarmy/blob/main/docs/proofs.md">how</a>)</li>
+        <li><strong>Harnesses</strong> - Go, Rust, Python, Node, Lean and mixed repos, Playwright browser tests and fake services, all offline</li>
       </ul>
     </section>
 

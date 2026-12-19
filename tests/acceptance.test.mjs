@@ -15,7 +15,8 @@ const env = { ...process.env, NOMARMY_WINDOWS_ENGINE: "native" };
 delete env.NODE_TEST_CONTEXT;
 const criterion = (id, proven_by = [], extra = {}) => ({ id, text: `Promise ${id}`, proven_by, status: "met", ...extra });
 const contract = (criteria) => ({ feature: "Example", criteria });
-const expected = (id, status, failures = [], security = false) => ({ id, text: `Promise ${id}`, status, security, failures });
+// A met criterion carries how strong its evidence is (lib/acceptance.mjs EVIDENCE_STRENGTHS).
+const expected = (id, status, failures = [], security = false, strength = "tested") => ({ id, text: `Promise ${id}`, status, security, failures, ...(status === "met" ? { strength } : {}) });
 const ref = (name) => ({ file: "tests/example.test.mjs", test: name });
 const totals = (changes = {}) => ({ met: 0, broken: 0, missing: 0, unproven: 0, retired: 0, ...changes });
 
@@ -239,6 +240,7 @@ test("acceptance real Windows contract returns 14 met including manual WIN-12", 
   assert.deepEqual(results, data.criteria.map((item) => ({
     id: item.id, text: item.text, status: "met", security: item.security ?? false, failures: [],
     ...(item.id === "WIN-12" ? { manual: item.proven_by } : {}),
+    strength: item.id === "WIN-12" ? "manual" : "tested",
   })));
   assert.equal(results.filter((item) => item.status === "met").length, 14);
   assert.deepEqual(results.filter((item) => item.status === "unproven").map((item) => item.id), []);
@@ -250,7 +252,7 @@ test("acceptance manual proof is met until expiry and honors platforms", (t) => 
   const data = contract([criterion("ACC-1", [manual])]);
   assert.deepEqual(contractSchema.parse(data), data);
   const run = () => assert.fail("manual proof must not execute");
-  assert.deepEqual(checkContract(data, { ...f, run, platform: "win32", today: "2026-12-27" }), [{ ...expected("ACC-1", "met"), manual: [manual] }]);
+  assert.deepEqual(checkContract(data, { ...f, run, platform: "win32", today: "2026-12-27" }), [{ ...expected("ACC-1", "met", [], false, "manual"), manual: [manual] }]);
   assert.deepEqual(checkContract(data, { ...f, run, platform: "win32", today: "2026-12-28" }), [{ ...expected("ACC-1", "unproven"), note: "manual check by Lee Todd on 2026-09-28 expired after 90 days" }]);
   assert.deepEqual(checkContract(data, { ...f, run, platform: "linux", today: "2026-09-30" }), [{ ...expected("ACC-1", "unproven"), notApplicable: [manual], note: "no proof applies on linux" }]);
 });
@@ -275,7 +277,7 @@ test("acceptance CLI displays manual evidence and strict accepts it", (t) => {
   f.write(contract([criterion("ACC-1", [manual])]));
   const strict = f.invoke("--strict", "--json");
   assert.equal(strict.status, 0, strict.stderr);
-  assert.deepEqual(JSON.parse(strict.stdout), { contracts: [{ file: "acceptance/example.yml", feature: "Example", criteria: [{ ...expected("ACC-1", "met"), manual: [manual] }] }], totals: totals({ met: 1 }) });
+  assert.deepEqual(JSON.parse(strict.stdout), { contracts: [{ file: "acceptance/example.yml", feature: "Example", criteria: [{ ...expected("ACC-1", "met", [], false, "manual"), manual: [manual] }] }], totals: totals({ met: 1 }) });
   const plain = f.invoke("--strict");
   assert.equal(plain.status, 0, plain.stderr);
   assert.equal(plain.stdout, "acceptance/example.yml: Example\nACC-1  met (manual: Lee Todd, 2026-09-28)\nTotal: 1 met, 0 broken, 0 missing, 0 unproven, 0 retired\n");

@@ -12,6 +12,8 @@ verification:
       - npm test
 ```
 
+A profile that runs a proof checker can set `proof: true`; see [Proofs](proofs.md).
+
 `nomarmy validate` checks the file against the schema; `nomarmy scan --check` diffs it against what the repo actually contains.
 
 **Policy: what no job can skip.**
@@ -79,6 +81,7 @@ The sandbox has no network, so dependencies are installed when its image is buil
 | Python | `requirements.txt`, or `environment.python.requirements` | `pip install` at build time |
 | Both | both of the above | one image with both |
 | Go, Rust | `go.mod`, `Cargo.toml` | the toolchain, built once and cached |
+| Lean 4 | `lean-toolchain` | that toolchain, with elan; Lake dependencies such as Mathlib aren't fetched yet (see [Proofs](proofs.md)) |
 | anything else | | the base image: Node, Python 3, git, ripgrep |
 
 The worker's own tool calls and nomArmy's verification use the same image. `NOMARMY_AGENT_IMAGE` overrides detection, and `environment.node.install: false` turns the Node install off.
@@ -123,6 +126,7 @@ Run the narrow pass on the touched files for a fast, sharp signal, *and* the bro
 - **Tests that don't pin the change down** (opt in). With `mutation:` in `.nomarmy.yml`, nomArmy plants small mistakes in the changed lines and checks the tests catch each one. See [mutation testing](validators.md#mutation-testing).
 - **Tests made to pass.** New skip markers, stubbed imports, fake modules named like a dependency, and stray backup files are flagged for review.
 - **Code wired to nothing.** A new function or class that nothing outside its own test calls is flagged (heuristic and review-only).
+- **Proofs that skip the proof.** With a verification profile marked `proof: true`, nomArmy refuses proof escape hatches the checker would accept (`sorry`, `assume`, `axiom`, `external_body`, ...) and records a pass as proved. Spec-first jobs freeze the contracts so the build can't weaken them. See [Proofs](proofs.md).
 - **Secrets.** Every diff and report is scanned for known secret shapes (secretlint's recommended preset) before a commit is allowed; a match blocks it.
 
 ## Deeper checks: validators

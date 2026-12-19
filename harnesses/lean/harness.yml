@@ -1,0 +1,13 @@
+name: lean
+summary: Lean 4 toolchain from the repository's lean-toolchain file, for proof checking offline
+detect:
+  - file: lean-toolchain
+after: []
+image:
+  builtin: lean
+verification:
+  proof: lake build
+artifacts: []
+requires: {}
+network: none
+docs: README.md
