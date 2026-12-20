@@ -51,7 +51,7 @@ Stuck? `nomarmy doctor` checks the machine and `nomarmy health` checks everythin
    - reads the real diff from git, not the nom's description of it
    - runs your verification profile in a fresh sandbox
    - reverts the production change and reruns the tests: a test that still passes proves nothing, so the job goes to review instead of being committed. A failure counts only when a test failed on what the code does, not because the code is gone
-   - refuses new type errors (`tsc --strict`, `mypy --strict`, compared with the base, so existing errors can stay), new suppressions like `# type: ignore` or `@ts-ignore`, and weakened checker settings
+   - refuses new type errors in code that was clean (`tsc --strict`, `mypy --strict`, compared with the base; in a file that already had errors they're flagged instead), new type-checker suppressions like `# type: ignore` or `@ts-ignore`, and weakened checker settings; a new lint exception (`noqa`, `eslint-disable`) is flagged
    - compares a Python refactor with the base commit using symbolic execution, and refuses one that behaves differently on any input it finds
    - blocks on secrets, and flags tests made to pass (new skips, stubbed imports) and code nothing calls
    - for code under a proof checker (Lean, Dafny, Verus, Rattle), refuses escape hatches like `sorry` and contracts the build weakened, and records the job as **proved**

@@ -170,3 +170,49 @@ test("nothing in the change can be mutated: the weak result commits, flagged for
   assert.equal(r.manifest.regressionCheck.weak, true);
   assert.ok(r.manifest.issues.some((i) => /^REGRESSION EVIDENCE WEAK: reverting the production change failed only because the tests could no longer load/.test(i)), r.manifest.issues.join("\n"));
 });
+
+// Shapes taken from real Senti revert runs (rayson-senti fc294e394, 35f010c9b).
+test("pytest's default report: parametrized ids with spaces, long tracebacks, application errors in captured output", async () => {
+  const { verificationEvidence, parseTestFailures } = await import("../lib/base-verification.mjs");
+  const id1 = "lambda/tests/test_focus.py::test_series[bar_chart-SELECT region, SUM(amount) AS revenue FROM t GROUP BY region-1]";
+  const id2 = "lambda/tests/test_focus.py::test_exact_decimal_boundaries[above-100-1000-99.9999999999999999999999-fine]";
+  const id3 = "lambda/tests/test_vpn.py::TestGate::test_shared_routes_refuse[POST-reset-leaf]";
+  const frames = Array.from({ length: 30 }, (_, i) => `    line_${i} = call()`).join("\n");
+  const output = [
+    "FFF.                                                                     [100%]",
+    "=================================== FAILURES ===================================",
+    `___ test_series[bar_chart-SELECT region, SUM(amount) AS revenue FROM t GROUP BY region-1] ___`,
+    frames,
+    "E       KeyError: 'focusPoints'",
+    "lambda/tests/test_focus.py:40: KeyError",
+    "_ test_exact_decimal_boundaries[above-100-1000-99.9999999999999999999999-fine] _",
+    frames,
+    "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _",
+    frames,
+    "E       assert 'watch' == 'fine'",
+    "___________ TestGate.test_shared_routes_refuse[POST-reset-leaf] ____________",
+    "E       assert 500 == 403",
+    "lambda/tests/test_vpn.py:141: AssertionError",
+    "----------------------------- Captured stdout call -----------------------------",
+    "Error in platform_settings handler: No membership lookup on shared stacks",
+    "ERROR    root:handler.py:12 2 errors found in settings",
+    "=========================== short test summary info ============================",
+    `FAILED ${id1}`,
+    `FAILED ${id2}`,
+    `FAILED ${id3} - assert 500 == 403`,
+    "3 failed, 1 passed, 1 warning in 2.10s",
+  ].join("\n");
+  const parsed = parseTestFailures(output);
+  assert.equal(parsed.complete, true);
+  assert.deepEqual(parsed.failures.map((f) => f.id).sort(), [id1, id2, id3].sort());
+  const evidence = verificationEvidence([{ command: "pytest", started: true, timedOut: false, exitCode: 1, stdout: output, stderr: "" }]);
+  const attribution = attributeFailures(evidence);
+  assert.equal(attribution.kind, "behavioral");
+  assert.deepEqual(attribution.behavioral.slice().sort(), [id1, id2, id3].sort());
+  assert.match(evidence.failures.find((f) => f.id === id1).context, /KeyError: 'focusPoints'/);
+  // The runner's own errors still make the output uncountable.
+  for (const runnerError of ["ERROR lambda/tests/test_focus.py - ModuleNotFoundError: No module named 'brief_focus'", "3 failed, 1 passed, 1 error in 2.10s",
+    "____ ERROR collecting lambda/tests/test_focus.py ____", "INTERNALERROR> Traceback"]) {
+    assert.equal(parseTestFailures(`${output}\n${runnerError}`).complete, false, runnerError);
+  }
+});

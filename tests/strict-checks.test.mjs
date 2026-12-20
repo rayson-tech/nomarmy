@@ -115,7 +115,7 @@ test("strict-check mode: policy wins, stakes: high can't relax, a job can ask fo
 });
 
 test("applying the findings: refuse, review, off, flags and checks that didn't run", () => {
-  const sup = [{ file: "a.py", line: 3, what: "a type error suppression (type: ignore)", text: "x = 1  # type: ignore" }];
+  const sup = [{ file: "a.py", line: 3, what: "a type error suppression (type: ignore)", blocks: true, text: "x = 1  # type: ignore" }];
   const refused = applyStrictChecks(OK, { mode: "refuse", suppressions: sup });
   assert.equal(refused.commitAllowed, false);
   assert.match(refused.reasons[0], /^SUPPRESSION ADDED: a.py:3/);
@@ -207,14 +207,14 @@ const gitText = (cwd, args) => execHostGitSync(cwd, args, { encoding: "utf8", st
 const DONE = "STATUS: done\nTESTS: pass\nNOT_DONE: none\nNOTE: done";
 const PRICING = "def discount(total: int, members: int) -> int:\n    if members >= 10 and total > 100:\n        return total - total // 10\n    return total\n\ndef legacy(x):\n    return x\n";
 
-function repo(t, { policy = "" } = {}) {
+function repo(t, { policy = "", pricing = PRICING } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nomarmy-strictjob-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const projectDir = path.join(root, "repo"), jobsRoot = path.join(root, "jobs");
   fs.mkdirSync(path.join(projectDir, "app"), { recursive: true }); fs.mkdirSync(jobsRoot);
   gitText(projectDir, ["init", "-q"]); gitText(projectDir, ["config", "user.email", "t@example.com"]); gitText(projectDir, ["config", "user.name", "T"]);
   fs.writeFileSync(path.join(projectDir, ".nomarmy.yml"), `verification:\n  quick:\n    commands:\n      - pytest\n${policy}`);
-  fs.writeFileSync(path.join(projectDir, "app/pricing.py"), PRICING);
+  fs.writeFileSync(path.join(projectDir, "app/pricing.py"), pricing);
   gitText(projectDir, ["add", "."]); gitText(projectDir, ["commit", "-qm", "base"]);
   const baseSha = gitText(projectDir, ["rev-parse", "HEAD"]).trim();
   const run = async (cmd, args, options = {}) => {
@@ -263,12 +263,21 @@ function strictJob(f, { write, args = {}, box = sandbox(), policy = {} }) {
 }
 const addFn = (code) => (text) => text + "\n" + code;
 
-test("a new untyped function is a new type error: refused; the existing one isn't counted", async (t) => {
-  const r = await strictJob(repo(t), { write: addFn("def helper(x):\n    return x\n") });
+test("a new untyped function in a clean file is a new type error: refused", async (t) => {
+  const clean = PRICING.replace("\ndef legacy(x):\n    return x\n", "");
+  const r = await strictJob(repo(t, { pricing: clean }), { write: addFn("def helper(x):\n    return x\n") });
   assert.equal(r.manifest.commit.created, false);
   const mypy = r.manifest.strictChecks.typeChecks.results[0];
-  assert.deepEqual([mypy.baseCount, mypy.headCount, mypy.freshCount], [1, 2, 1]);
+  assert.deepEqual([mypy.baseCount, mypy.headCount, mypy.freshCount, mypy.flaggedCount], [0, 1, 1, 0]);
   assert.ok(r.manifest.issues.some((i) => /^NEW TYPE ERRORS \(mypy, strict, not on the base\): app\/pricing.py no-untyped-def/.test(i)), r.manifest.issues.join("\n"));
+});
+
+test("a new untyped function in a file that already had errors commits, flagged; the existing one isn't counted", async (t) => {
+  const r = await strictJob(repo(t), { write: addFn("def helper(x):\n    return x\n") });
+  assert.deepEqual([r.manifest.commit.created, r.manifest.reviewRequired], [true, true], r.manifest.issues.join("\n"));
+  const mypy = r.manifest.strictChecks.typeChecks.results[0];
+  assert.deepEqual([mypy.baseCount, mypy.headCount, mypy.freshCount, mypy.flaggedCount], [1, 2, 0, 1]);
+  assert.ok(r.manifest.issues.some((i) => /^NEW TYPE ERRORS IN CODE THAT ALREADY HAD SOME \(mypy, strict; flagged, not refused\): app\/pricing.py no-untyped-def/.test(i)), r.manifest.issues.join("\n"));
 });
 
 test("a fully typed addition passes the type ratchet and commits", async (t) => {
@@ -314,4 +323,34 @@ test("an equivalent refactor commits, says it was compared, and commits no base 
   const files = gitText(r.manifest.worktree, ["show", "--name-only", "--format=", "HEAD"]).trim().split("\n");
   assert.deepEqual(files, ["app/pricing.py"]);
   assert.deepEqual(r.manifest.differential.results.map((x) => x.verdict), ["same"]);
+});
+
+test("classifyFresh: clean files refuse, files with errors flag, new files follow the files beside them", async () => {
+  const { classifyFresh, checkScope } = await import("../lib/strict-checks.mjs");
+  const d = (file) => ({ file, code: "x", message: "m" });
+  const base = [d("old/dirty.py")];
+  const fresh = [d("old/dirty.py"), d("old/clean.py"), d("new.py")];
+  const mixed = classifyFresh(fresh, { tool: "mypy", base, changedFiles: ["old/dirty.py", "old/clean.py", "new.py"], addedFiles: ["new.py"] });
+  assert.deepEqual([mixed.blocking.map((x) => x.file), mixed.flagged.map((x) => x.file)], [["old/clean.py"], ["old/dirty.py", "new.py"]]);
+  const cleanBeside = classifyFresh([d("new.py")], { tool: "mypy", base: [], changedFiles: ["old/clean.py", "new.py"], addedFiles: ["new.py"] });
+  assert.deepEqual(cleanBeside.blocking.map((x) => x.file), ["new.py"]);
+  // Only new files: tsc compiled the whole project at the base, mypy shows nothing about the repository.
+  assert.deepEqual(classifyFresh([d("ui/a.ts")], { tool: "tsc", base: [d("ui/env.ts")], changedFiles: ["ui/a.ts"], addedFiles: ["ui/a.ts"] }).blocking.length, 1);
+  assert.deepEqual(classifyFresh([d("a.py")], { tool: "mypy", base: [], changedFiles: ["a.py"], addedFiles: ["a.py"] }).flagged.length, 1);
+  assert.deepEqual(checkScope({ tool: "tsc", dir: "ui" }, ["ui/a.ts", "ui/b.css", "api/c.ts", "uix/d.ts"]), ["ui/a.ts"]);
+  assert.deepEqual(checkScope({ tool: "tsc", dir: "." }, ["ui/a.ts", "b.py"]), ["ui/a.ts"]);
+});
+
+test("switching the type checker off refuses; a lint or coverage exception with its reason is flagged", async () => {
+  const { scanSuppressions, applyStrictChecks } = await import("../lib/strict-checks.mjs");
+  const lines = (texts) => texts.map((text, i) => ({ line: i + 1, text }));
+  const lint = scanSuppressions("lambda/a.py", lines(["import duckdb  # noqa: PLC0415 optional feature dependency", "except Exception as exc:  # noqa: BLE001", "x = 1  # pragma: no cover"])).suppressions;
+  const ts = scanSuppressions("ui/a.tsx", lines(["}, [a, b]); // eslint-disable-line react-hooks/exhaustive-deps", "// @ts-expect-error legacy"])).suppressions;
+  const ok = { outcome: "committed", commitAllowed: true, reasons: [] };
+  const flagged = applyStrictChecks(ok, { mode: "refuse", suppressions: [...lint, ts[0]] });
+  assert.deepEqual([flagged.commitAllowed, flagged.reviewRequired], [true, true]);
+  assert.match(flagged.reasons.join("\n"), /^LINT OR COVERAGE EXCEPTION ADDED: lambda\/a.py:1 a lint rule switched off \(noqa\)/m);
+  const refused = applyStrictChecks(ok, { mode: "refuse", suppressions: [...lint, ...ts, ...scanSuppressions("a.py", lines(["y = f()  # type: ignore[arg-type]"])).suppressions] });
+  assert.equal(refused.commitAllowed, false);
+  assert.match(refused.reasons[0], /^SUPPRESSION ADDED: ui\/a.tsx:2 a TypeScript error suppression.*a.py:1 a type error suppression/);
 });
