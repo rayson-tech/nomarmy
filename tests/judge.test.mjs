@@ -60,7 +60,7 @@ test("askJudge sends the prompt as a file, on the job's route, in an empty works
     assert.match(fs.readFileSync(args[args.indexOf("--message-file") + 1], "utf8"), /THE PROMPT/);
     return { stdout: JSON.stringify({ ok: true, final: '{"report":{"verdict":"consistent"}}' }), stderr: "" };
   };
-  const r = await askJudge({ provider: "xai", model: "grok-4.7", prompt: "THE PROMPT", stateRoot: root, openclawCmd: "openclaw", exec });
+  const r = await askJudge({ provider: "xai", model: "grok-4.7", prompt: "THE PROMPT", stateRoot: root, route: null, openclawCmd: "openclaw", exec });
   assert.deepEqual(r, { answer: { report: { verdict: "consistent" } }, error: null });
   assert.ok(call.includes("xai/grok-4.7") && !call.includes("--isolated"));
   assert.deepEqual(fs.readdirSync(root), []);
@@ -79,8 +79,56 @@ test("askJudge keeps the answer when the sandbox left files it can't remove", { 
     fs.chmodSync(locked, 0o555);
     return { stdout: JSON.stringify({ ok: true, final: '{"report":{"verdict":"consistent"}}' }), stderr: "" };
   };
-  const r = await askJudge({ provider: "xai", model: "grok-4.7", prompt: "P", stateRoot: root, openclawCmd: "openclaw", exec });
+  const r = await askJudge({ provider: "xai", model: "grok-4.7", prompt: "P", stateRoot: root, route: null, openclawCmd: "openclaw", exec });
   assert.deepEqual(r, { answer: { report: { verdict: "consistent" } }, error: null });
+});
+
+test("askJudge on route: gateway asks a temporary Gateway agent and removes it", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nomarmy-judge-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const calls = [];
+  const exec = async (file, args) => {
+    if (file !== "openclaw") return { stdout: "", stderr: "" };
+    calls.push(args.join(" "));
+    if (args[0] === "agent" && args.includes("--agent")) {
+      assert.match(fs.readFileSync(args[args.indexOf("--message-file") + 1], "utf8"), /THE PROMPT/);
+      return { stdout: JSON.stringify({ status: "ok", result: { meta: { finalAssistantVisibleText: '{"report":{"verdict":"consistent"}}' } } }), stderr: "" };
+    }
+    // A fake config that remembers what was set: cleanup confirms the workspace moved.
+    if (args[0] === "config" && args[1] === "set" && args[2] !== "--batch-json") { config[args[2]] = args[3]; return { stdout: "", stderr: "" }; }
+    if (args[0] === "config" && args[1] === "get") return { stdout: config[args[2]] ?? "true", stderr: "" };
+    if (args[0] === "agents" && args[1] === "list") return { stdout: "[]", stderr: "" };
+    return { stdout: "{}", stderr: "" };
+  };
+  const config = {};
+  const r = await askJudge({ provider: "xai", model: "grok-4.7", prompt: "THE PROMPT", stateRoot: root, route: "gateway", openclawCmd: "openclaw", exec });
+  assert.deepEqual(r, { answer: { report: { verdict: "consistent" } }, error: null });
+  assert.ok(!calls.some((c) => c.startsWith("agent exec")), "never agent exec, which xai can't answer through");
+  const added = calls.find((c) => c.startsWith("agents add "));
+  assert.match(added, /^agents add nomarmy-job-judge-\S+ .*--model xai\/grok-4\.7/);
+  assert.ok(calls.some((c) => c.startsWith("agents delete ")), "the temporary agent is removed");
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
+test("askJudge names the call's failure instead of blaming the reply", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nomarmy-judge-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const refused = async (file) => file !== "openclaw" ? { stdout: "", stderr: "" }
+    : { error: new Error("exit 1"), stdout: JSON.stringify({ ok: false, status: "error", final: "", error: { message: "Explicit auth order for xai has no usable profiles." } }), stderr: "" };
+  assert.deepEqual(await askJudge({ provider: "xai", model: "grok-4.7", prompt: "P", stateRoot: root, route: null, exec: refused }),
+    { answer: null, error: "the judge's call failed: Explicit auth order for xai has no usable profiles." });
+  const prose = async (file) => file !== "openclaw" ? { stdout: "", stderr: "" } : { stdout: JSON.stringify({ ok: true, final: "Looks fine to me." }), stderr: "" };
+  assert.equal((await askJudge({ provider: "xai", model: "grok-4.7", prompt: "P", stateRoot: root, route: null, exec: prose })).error, "the judge's reply wasn't the JSON asked for");
+  const killed = async (file) => file !== "openclaw" ? { stdout: "", stderr: "" } : { error: Object.assign(new Error("killed"), { killed: true }), stdout: "", stderr: "" };
+  assert.equal((await askJudge({ provider: "xai", model: "grok-4.7", prompt: "P", stateRoot: root, route: null, exec: killed })).error, "the judge timed out");
+  const noGateway = async (file, args) => {
+    if (file !== "openclaw") return { stdout: "", stderr: "" };
+    if (args[0] === "config" && args[1] === "get") return { stdout: "true", stderr: "" };
+    if (args[0] === "agent" && args.includes("--agent")) return { error: new Error("exit 1"), stdout: "", stderr: "Error: connect ECONNREFUSED 127.0.0.1:18789" };
+    return { stdout: "{}", stderr: "" };
+  };
+  assert.match((await askJudge({ provider: "xai", model: "grok-4.7", prompt: "P", stateRoot: root, route: "gateway", exec: noGateway })).error,
+    /^the judge's call failed: The OpenClaw Gateway isn't running/);
 });
 
 test("judgeSettings: a host-tool agent needs host_tools, the local model and unknown agents are refused", (t) => {
