@@ -171,6 +171,8 @@ test("an operator working in a linked worktree: its jobs' worktrees live under t
   const elsewhere = path.join(root, "elsewhere.git");
   fs.mkdirSync(elsewhere);
   const evil = Buffer.from(`gitdir: ${elsewhere}\n`);
+  // Sealing leaves the pointer read-only, which Windows enforces on its owner.
+  fs.chmodSync(path.join(job, ".git"), 0o644);
   fs.writeFileSync(path.join(job, ".git"), evil);
   assert.equal(worktreePointerProblem({ worktree: job, expectedBytes: evil, repoRoot: operator }), "gitdir is not inside the operator repository worktrees directory");
 });
