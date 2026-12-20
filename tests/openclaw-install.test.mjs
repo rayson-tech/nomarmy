@@ -65,7 +65,7 @@ test("old-version repair installs exactly the one tested pin and verifies config
     ],
   });
   assert.deepEqual(f.calls, [
-    ["openclaw", ["--version"]], ["openclaw", ["plugins", "inspect", "codex", "--json"]],
+    ["openclaw", ["--version"]], ["openclaw", ["update", "status", "--json"]], ["openclaw", ["plugins", "inspect", "codex", "--json"]],
     ["npm", ["install", "-g", "openclaw@2026.10.3"]], ["openclaw", ["plugins", "disable", "codex"]], ["openclaw", ["doctor", "--fix", "--non-interactive"]],
     ["openclaw", ["plugins", "install", "clawhub:@openclaw/codex@2026.10.3", "--force"]], ["openclaw", ["plugins", "enable", "codex"]], ["openclaw", ["doctor", "--fix", "--non-interactive"]],
     ["openclaw", ["--version"]], ["openclaw", ["plugins", "inspect", "codex", "--json"]],
@@ -136,12 +136,12 @@ test("doctor fix prints the complete plan before one default-no terminal prompt"
         "  openclaw --version",
         "  openclaw update status --json",
       ]);
-      assert.deepEqual(f.calls, [["openclaw", ["--version"]]]);
+      assert.deepEqual(f.calls, [["openclaw", ["--version"]], ["openclaw", ["update", "status", "--json"]]]);
       return answer;
     } });
     assert.equal(prompts, 1);
     assert.deepEqual(result, { ok: false, declined: true, actions: [action, migrate], changed: [], checks: [] });
-    assert.deepEqual(f.calls, [["openclaw", ["--version"]]]);
+    assert.deepEqual(f.calls, [["openclaw", ["--version"]], ["openclaw", ["update", "status", "--json"]]]);
     assert.equal(f.output.at(-1), "No changes made.");
   }
 });
@@ -150,7 +150,7 @@ test("noninteractive doctor fix without yes makes no changes and does not prompt
   const f = fixture();
   const result = await repairOpenclaw({ ...f, ask: () => assert.fail("must not prompt") });
   assert.deepEqual(result, { ok: false, declined: true, actions: [action, migrate], changed: [], checks: [] });
-  assert.deepEqual(f.calls, [["openclaw", ["--version"]]]);
+  assert.deepEqual(f.calls, [["openclaw", ["--version"]], ["openclaw", ["update", "status", "--json"]]]);
   assert.equal(f.output.at(-1), "No changes made. Non-interactive repair requires --yes.");
 });
 
@@ -206,7 +206,7 @@ test("a vendor plugin older than OpenClaw is ready at or past the pin, and needs
   assert.deepEqual(codex("2026.11.1", "2026.10.3"), {
     id: "openclaw-plugin:codex", ok: true,
     message: "OpenClaw plugin codex 2026.10.3 is ready (built for 2026.10.3; OpenClaw is 2026.11.1).",
-    fix: `openclaw plugins install clawhub:@openclaw/codex@${PINNED_OPENCLAW_VERSION} --force`,
+    fix: "openclaw plugins install clawhub:@openclaw/codex@2026.11.1 --force",
   });
   // The real case: OpenClaw upgraded, its 2026.9.7 vendor plugins left behind.
   assert.deepEqual(codex("2026.10.3", "2026.9.7"), {
@@ -221,7 +221,7 @@ test("a failed npm install is reported without a successful change or postflight
   const result = await repairOpenclaw({ ...f, yes: true });
   assert.deepEqual(result, { ok: false, actions: [action, migrate], changed: [], failed: action.description, checks: [] });
   // Tried twice: a step that fails once right after OpenClaw changed can pass on a second try.
-  assert.deepEqual(f.calls, [["openclaw", ["--version"]], ["npm", action.args], ["npm", action.args]]);
+  assert.deepEqual(f.calls, [["openclaw", ["--version"]], ["openclaw", ["update", "status", "--json"]], ["npm", action.args], ["npm", action.args]]);
   assert.equal(f.output.at(-1), "Nothing was changed before it failed.");
 });
 
@@ -308,7 +308,8 @@ test("plugin readiness accepts builds at the pin up to OpenClaw's, but rejects o
     [{builtWithOpenClawVersion: undefined, version: "2026.9.5"}, "OpenClaw plugin codex 2026.9.5 is older than the tested release 2026.10.3."],
     [{builtWithOpenClawVersion: "2026.10.4"}, failed],
     [{builtWithOpenClawVersion: null}, failed],
-    [{enabled: false}, failed],
+    [{enabled: false}, "OpenClaw plugin codex 2026.10.3 is installed but disabled."],
+    [{enabled: false, builtWithOpenClawVersion: "2026.10.4"}, failed],
     [{enabled: "true"}, failed],
   ]) {
     const f = fixture({ installed: "2026.10.3", pluginResult: {
@@ -317,9 +318,31 @@ test("plugin readiness accepts builds at the pin up to OpenClaw's, but rejects o
     assert.deepEqual(verifyOpenclaw({ ...f, vendors: ["codex"] })[1], {
       id: "openclaw-plugin:codex", ok: expected.includes(" is ready "),
       message: expected,
-      fix: `openclaw plugins install clawhub:@openclaw/codex@${PINNED_OPENCLAW_VERSION} --force`,
+      fix: expected.includes("disabled.") ? "openclaw plugins enable codex" : `openclaw plugins install clawhub:@openclaw/codex@${PINNED_OPENCLAW_VERSION} --force`,
     });
   }
+});
+
+test("past the pin (the latest channel), a disabled matching plugin is enabled and a missing one installed at OpenClaw's version", () => {
+  const codex = (plugin) => verifyOpenclaw({ ...fixture({ installed: "2026.12.11", pluginResult: plugin === null
+    ? { ok: false, stdout: "", stderr: "plugin not found" }
+    : { ok: true, stdout: JSON.stringify({ ...pluginEvidence, plugin: { ...pluginEvidence.plugin, id: "codex", ...plugin } }) },
+  }), vendors: ["codex"] })[1];
+  // The real case, 2026-12-20: OpenClaw upgraded to 2026.12.11, its matching codex plugin left off.
+  assert.deepEqual(codex({ enabled: false, version: "2026.12.11", builtWithOpenClawVersion: "2026.12.11" }), {
+    id: "openclaw-plugin:codex", ok: false,
+    message: "OpenClaw plugin codex 2026.12.11 is installed but disabled.",
+    fix: "openclaw plugins enable codex",
+  });
+  // Never the pin's plugin, which is older than this OpenClaw.
+  assert.deepEqual(codex(null), {
+    id: "openclaw-plugin:codex", ok: false,
+    message: "OpenClaw plugin codex is missing, disabled, unreadable, or built for a newer OpenClaw than 2026.12.11.",
+    fix: "openclaw plugins install clawhub:@openclaw/codex@2026.12.11 --force",
+  });
+  // Switched off and older than the pin: enabling it isn't enough.
+  assert.equal(codex({ enabled: false, version: "2026.9.7", builtWithOpenClawVersion: "2026.9.7" }).fix,
+    "openclaw plugins install clawhub:@openclaw/codex@2026.12.11 --force");
 });
 
 test("enabled plugin without version fields fails verification", () => {
@@ -443,6 +466,91 @@ test("a rollback installs the exact earlier release of OpenClaw and its plugins;
   assert.deepEqual(pluginUpdatePlan({ run: inspect("2026.10.3"), vendors: ["codex"], target: "2099.1.1" }).map((a) => a.args.join(" ")),
     ["plugins install clawhub:@openclaw/codex@2099.1.1 --force"]);
   assert.deepEqual(pluginUpdatePlan({ run: inspect("2099.1.1"), vendors: ["codex"], target: "2026.10.3" }), []);
+});
+
+test("a vendor plugin left switched off is enabled, and reinstalled first when it doesn't fit the target", () => {
+  const inspect = (version, enabled = false) => () => ({ ok: true, stdout: JSON.stringify({ plugin: { id: "codex", enabled, version, builtWithOpenClawVersion: version } }), stderr: "" });
+  const plan = (run, opts) => pluginUpdatePlan({ run, vendors: ["codex"], ...opts }).map((a) => [a.description, a.args.join(" ")]);
+  // The real case, 2026-12-19: an update to 2026.12.16 failed after setting
+  // codex aside, and the rollback to 2026.12.11 left it off.
+  assert.deepEqual(plan(inspect("2026.12.11"), { target: "2026.12.11", exact: true }),
+    [["Enable OpenClaw plugin codex", "plugins enable codex"]]);
+  assert.deepEqual(plan(inspect("2026.12.11"), { target: "2026.10.3" }),
+    [["Enable OpenClaw plugin codex", "plugins enable codex"]]);
+  assert.deepEqual(plan(inspect("2026.9.7"), { target: "2026.10.3" }), [
+    ["Reinstall OpenClaw plugin codex for 2026.10.3", "plugins install clawhub:@openclaw/codex@2026.10.3 --force"],
+    ["Enable OpenClaw plugin codex", "plugins enable codex"],
+  ]);
+  assert.deepEqual(plan(inspect("2026.12.11", true), { target: "2026.12.11", exact: true }), [], "enabled and at the target: nothing");
+});
+
+test("a rollback after a failed update puts the vendor plugins back on", async () => {
+  let codexOn = false;
+  const calls = [];
+  const run = (command, args) => {
+    calls.push(`${command} ${args.join(" ")}`);
+    if (args[0] === "--version") return { ok: true, stdout: "OpenClaw 2026.12.11" };
+    if (args.join(" ") === "plugins enable codex") { codexOn = true; return { ok: true, stdout: "" }; }
+    if (args[0] === "plugins") return { ok: true, stdout: JSON.stringify({ plugin: { id: "codex", enabled: codexOn, version: "2026.12.11", builtWithOpenClawVersion: "2026.12.11" } }) };
+    if (args.join(" ") === "update status --json") return { ok: true, stdout: JSON.stringify({ migrationWarnings: [] }) };
+    return { ok: true, stdout: "" };
+  };
+  const result = await repairOpenclaw({ run, yes: true, vendors: ["codex"], target: "2026.12.11", exact: true, print: () => {} });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.changed, ["Enable OpenClaw plugin codex"]);
+  assert.equal(codexOn, true);
+});
+
+// OpenClaw 2026.12.11 moved this Mac's install into its own release folder
+// (2026-12-14); `npm install -g` then changed nothing that ran.
+function releaseManaged({ installed = "2026.12.11", updateOk = true } = {}) {
+  let current = installed, codex = { enabled: true, version: installed };
+  const calls = [];
+  const run = (command, args) => {
+    const line = `${command} ${args.join(" ")}`;
+    calls.push(line);
+    if (command === "npm") return { ok: true, stdout: "" };
+    if (args[0] === "--version") return { ok: true, stdout: `OpenClaw ${current}` };
+    if (args.join(" ") === "update status --json") return { ok: true, stdout: JSON.stringify({ ...statusEvidence, migrationWarnings: [],
+      releaseStatus: { selectedRelease: { path: "/Users/example/.openclaw/git-install/releases/abc/openclaw", version: current } } }) };
+    if (args[0] === "update" && args[1] === "--tag") { if (updateOk) current = args[2]; return { ok: updateOk, stdout: "", stderr: updateOk ? "" : "staging failed" }; }
+    if (args[0] === "plugins" && args[1] === "install") { codex = { ...codex, version: /@(\d+\.\d+\.\d+)$/.exec(args[2])[1] }; return { ok: true, stdout: "" }; }
+    if (args[0] === "plugins" && args[1] === "enable") { codex = { ...codex, enabled: true }; return { ok: true, stdout: "" }; }
+    if (args[0] === "plugins" && args[1] === "disable") { codex = { ...codex, enabled: false }; return { ok: true, stdout: "" }; }
+    if (args[0] === "plugins") return { ok: true, stdout: JSON.stringify({ plugin: { id: "codex", enabled: codex.enabled, version: codex.version, builtWithOpenClawVersion: codex.version } }) };
+    return { ok: true, stdout: "" };
+  };
+  return { run, calls, state: () => ({ current, codex }) };
+}
+
+test("an OpenClaw that runs from its own release folder is moved by OpenClaw's updater, not npm, and its plugins follow", async () => {
+  const f = releaseManaged();
+  const result = await repairOpenclaw({ run: f.run, yes: true, vendors: ["codex"], target: "2026.12.16", print: () => {} });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.changed, ["Upgrade OpenClaw to 2026.12.16", "Update OpenClaw plugin codex 2026.12.11 to 2026.12.16", "Enable plugin codex", "Finish the plugin upgrades"]);
+  assert.equal(f.calls.some((c) => c.startsWith("npm ")), false, "npm install -g changes nothing that runs here");
+  assert.equal(f.calls.includes("openclaw plugins disable codex"), false, "OpenClaw's updater migrates; nothing set aside");
+  assert.ok(f.calls.includes("openclaw update --tag 2026.12.16 --yes"));
+  assert.deepEqual(f.state(), { current: "2026.12.16", codex: { enabled: true, version: "2026.12.16" } });
+});
+
+test("a rollback on a release-folder OpenClaw goes back through OpenClaw's updater and leaves the plugins on", async () => {
+  const f = releaseManaged({ installed: "2026.12.16" });
+  const result = await repairOpenclaw({ run: f.run, yes: true, vendors: ["codex"], target: "2026.12.11", exact: true, print: () => {} });
+  assert.equal(result.ok, true);
+  assert.equal(result.changed[0], "Roll back OpenClaw to 2026.12.11");
+  assert.ok(f.calls.includes("openclaw update --tag 2026.12.11 --yes"));
+  assert.deepEqual(f.state(), { current: "2026.12.11", codex: { enabled: true, version: "2026.12.11" } });
+});
+
+test("a failed update on a release-folder OpenClaw changes nothing and says so", async () => {
+  const f = releaseManaged({ updateOk: false });
+  const output = [];
+  const result = await repairOpenclaw({ run: f.run, yes: true, vendors: ["codex"], target: "2026.12.16", print: (line) => output.push(line) });
+  assert.equal(result.ok, false);
+  assert.equal(result.failed, "Upgrade OpenClaw to 2026.12.16");
+  assert.ok(output.includes("Nothing was changed before it failed."));
+  assert.deepEqual(f.state(), { current: "2026.12.11", codex: { enabled: true, version: "2026.12.11" } });
 });
 
 test("an upgrade migrates OpenClaw's state before touching plugins, then again after them", async () => {

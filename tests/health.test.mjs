@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { armyIssues, leftoverIssues, unknownModelIssues, loginExpiryIssues, recordHealth, runHealthChecks, versionIssues, recentModelRefusal, recordProbeSuccess, refusedModelIn, recordModelRefusal, clearModelRefusal, modelRefusals, parseOpenclawAuthProfiles } from "../lib/health.mjs";
+import { armyIssues, leftoverIssues, unknownModelIssues, loginExpiryIssues, recordHealth, runHealthChecks, versionIssues, recentModelRefusal, recordProbeSuccess, refusedModelIn, recordModelRefusal, clearModelRefusal, modelRefusals, parseOpenclawAuthProfiles, baseImageIssues } from "../lib/health.mjs";
 
 const dirs = [];
 function tmp() { const d = fs.mkdtempSync(path.join(os.tmpdir(), "nomarmy-health-")); dirs.push(d); return d; }
@@ -316,4 +316,20 @@ test("an expired Codex import with no expiry left is reported, not read as usabl
   assert.equal(usableCodexImport([stale], now), false);
   assert.equal(usableCodexImport([stale, fresh], now), true);
   assert.deepEqual(staleCodexImports([stale, fresh], now).map((p) => p.id), ["openai:account-old"]);
+});
+
+test("baseImageIssues: a missing sandbox image is an error; a Podman that isn't running is not this check's to report", async () => {
+  const calls = [];
+  const podman = (result) => async (cmd, args) => { calls.push([cmd, ...args].join(" ")); return result; };
+  const missing = await baseImageIssues({ env: {}, run: podman({ ok: false, stdout: "", stderr: 'Error: unable to inspect "openclaw-nomarmy-coder:bookworm": failed to find image: image not known' }) });
+  assert.equal(missing.length, 1);
+  assert.equal(missing[0].id, "sandbox-image:missing");
+  assert.equal(missing[0].severity, "error");
+  assert.match(missing[0].fix, /^podman build -t openclaw-nomarmy-coder:bookworm /);
+  assert.equal(calls[0], "podman image inspect --format {{.Id}} openclaw-nomarmy-coder:bookworm");
+  assert.deepEqual(await baseImageIssues({ env: {}, run: podman({ ok: true, stdout: "b92ce70ed6cb\n", stderr: "" }) }), []);
+  assert.deepEqual(await baseImageIssues({ env: {}, run: podman({ ok: false, stdout: "", stderr: "Cannot connect to Podman. Please verify your connection" }) }), []);
+  const own = await baseImageIssues({ env: { NOMARMY_AGENT_IMAGE: "localhost/mine:1" }, run: podman({ ok: false, stdout: "", stderr: "image not known" }) });
+  assert.match(own[0].title, /localhost\/mine:1/);
+  assert.match(own[0].fix, /unset NOMARMY_AGENT_IMAGE/);
 });

@@ -69,7 +69,7 @@ test("runHealthChecks reports a stale install from npm's latest tag, and skips n
   assert.deepEqual(issues.filter((i) => i.id.startsWith("nomarmy-")).map((i) => i.id), ["nomarmy-copy:0.1.0-alpha.7", "nomarmy-update:0.1.0-alpha.8"]);
   calls.length = 0;
   const bare = await runHealthChecks({ run });
-  assert.equal(calls.some((c) => c.includes("nomarmy")), false);
+  assert.equal(calls.some((c) => c.startsWith("npm ") && c.includes("nomarmy")), false);
   assert.equal(bare.issues.some((i) => i.id.startsWith("nomarmy-")), false);
 });
 
