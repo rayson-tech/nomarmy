@@ -161,7 +161,8 @@ test("an operator working in a linked worktree: its jobs' worktrees live under t
   const operator = path.join(root, "operator");
   git(dir, ["worktree", "add", "-q", "-b", "operator-branch", operator, baseSha]);
   assert.equal(fs.lstatSync(path.join(operator, ".git")).isFile(), true, "the operator's checkout is itself a linked worktree");
-  assert.equal(fs.realpathSync(operatorWorktreesDir(operator)), fs.realpathSync(path.join(dir, ".git", "worktrees")));
+  // .native: on Windows the plain realpath keeps an 8.3 short name (RUNNER~1) that git expands.
+  assert.equal(fs.realpathSync.native(operatorWorktreesDir(operator)), fs.realpathSync.native(path.join(dir, ".git", "worktrees")));
   assert.equal(operatorWorktreesDir(dir), path.join(dir, ".git", "worktrees"), "a clone: unchanged");
   const job = path.join(root, "job");
   git(operator, ["worktree", "add", "-q", "-b", "agent/from-linked", job, baseSha]);
