@@ -8,7 +8,7 @@ import test from "node:test";
 import { createExecutor } from "../lib/execute.mjs";
 import { createProcess } from "../lib/process.mjs";
 import { snapshotRetainedWork } from "../lib/continue-from.mjs";
-import { captureWorktreePointer, gitHooksPath, registerWorktreePointer, sealWorktree } from "../lib/worktree-pointer.mjs";
+import { captureWorktreePointer, gitHooksPath, operatorWorktreesDir, registerWorktreePointer, sealWorktree, worktreePointerProblem } from "../lib/worktree-pointer.mjs";
 
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"] }).toString();
@@ -152,4 +152,27 @@ test("continue_from through executeJob fails closed on a tampered retained point
   assert.equal(failure.outcome, "WORKER_FAILED");
   assert.match(failure.error, /worktree Git pointer integrity failure: bytes mismatch/);
   assert.deepEqual(Object.keys(failure).sort(), ["branch", "coordinatorStatus", "error", "execution", "jobId", "mode", "outcome", "retained", "version", "workerId", "worktree", "worktreeRetained"].sort());
+});
+
+test("an operator working in a linked worktree: its jobs' worktrees live under the main repository's common dir, and are sealed", (t) => {
+  // Seen 2026-12-20: every implement job from a `git worktree add` checkout
+  // failed "gitdir is not inside the operator repository worktrees directory".
+  const { root, dir, baseSha } = repoWithWorktree(t);
+  const operator = path.join(root, "operator");
+  git(dir, ["worktree", "add", "-q", "-b", "operator-branch", operator, baseSha]);
+  assert.equal(fs.lstatSync(path.join(operator, ".git")).isFile(), true, "the operator's checkout is itself a linked worktree");
+  // .native: on Windows the plain realpath keeps an 8.3 short name (RUNNER~1) that git expands.
+  assert.equal(fs.realpathSync.native(operatorWorktreesDir(operator)), fs.realpathSync.native(path.join(dir, ".git", "worktrees")));
+  assert.equal(operatorWorktreesDir(dir), path.join(dir, ".git", "worktrees"), "a clone: unchanged");
+  const job = path.join(root, "job");
+  git(operator, ["worktree", "add", "-q", "-b", "agent/from-linked", job, baseSha]);
+  assert.doesNotThrow(() => sealWorktree(job, operator));
+  // Still refused: a pointer that leaves the repository's worktrees.
+  const elsewhere = path.join(root, "elsewhere.git");
+  fs.mkdirSync(elsewhere);
+  const evil = Buffer.from(`gitdir: ${elsewhere}\n`);
+  // Git for Windows marks the pointer hidden, and Windows won't overwrite a hidden file: replace it, as plantEvilGit does.
+  fs.rmSync(path.join(job, ".git"));
+  fs.writeFileSync(path.join(job, ".git"), evil);
+  assert.equal(worktreePointerProblem({ worktree: job, expectedBytes: evil, repoRoot: operator }), "gitdir is not inside the operator repository worktrees directory");
 });
