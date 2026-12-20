@@ -150,9 +150,26 @@ test("frozen_tests_from takes a finished tests-first job's commit and tests", ()
 
 // ---- surface map -----------------------------------------------------------
 
+test("a comment written above a definition doesn't count as a change to the one before it", () => {
+  // From a Senti job: a doc comment added above isEmailValid flagged isPasswordValid as changed.
+  const base = "export function isPasswordValid(p: string): boolean {\n    return ok(p);\n}\n\nexport function isEmailValid(e: string): boolean {\n    return /a/.test(e);\n}\n";
+  const head = "export function isPasswordValid(p: string): boolean {\n    return ok(p);\n}\n\n// Cognito rejects an empty label.\n// Require every label.\nexport function isEmailValid(e: string): boolean {\n    return /b/.test(e);\n}\n";
+  const diff = "@@ -4,0 +5,2 @@\n+// Cognito rejects an empty label.\n+// Require every label.\n@@ -6 +8 @@\n-    return /a/.test(e);\n+    return /b/.test(e);\n";
+  assert.deepEqual(changedSurface({ file: "ui/lib/auth/validators.ts", diff, headText: head, baseText: base }).symbols, ["isEmailValid"]);
+  assert.deepEqual(exportedRanges("v.ts", head).map((r) => [r.name, r.start, r.end]), [["isPasswordValid", 1, 3], ["isEmailValid", 7, 9]]);
+  // JSDoc, block and Python comments end a range the same way.
+  const jsdoc = "export const a = 1;\n/**\n * b's doc\n */\nexport const b = 2;\n";
+  assert.deepEqual(exportedRanges("x.js", jsdoc).map((r) => [r.name, r.end]), [["a", 1], ["b", 5]]);
+  const py = "def first():\n    return 1\n\n\n# second's note\ndef second():\n    return 2\n";
+  assert.deepEqual(changedSurface({ file: "m.py", diff: "@@ -4,0 +5 @@\n+# second's note\n", headText: py, baseText: py.replace("# second's note\n", "") }).symbols, []);
+  // A comment inside a body still counts: it is between code lines of that definition.
+  const body = "export function f() {\n  // why\n  return 1;\n}\n";
+  assert.deepEqual(changedSurface({ file: "f.ts", diff: "@@ -2 +2 @@\n-  // old\n+  // why\n", headText: body, baseText: body.replace("why", "old") }).symbols, ["f"]);
+});
+
 test("a changed exported definition is found by its line range, before or after", () => {
   const head = "import x from 'y';\nexport function VoteButton(p) {\n  return 1;\n}\nexport const other = 2;\n";
-  assert.deepEqual(exportedRanges("src/VoteButton.tsx", head).map((r) => [r.name, r.start, r.end]), [["VoteButton", 2, 4], ["other", 5, 6]]);
+  assert.deepEqual(exportedRanges("src/VoteButton.tsx", head).map((r) => [r.name, r.start, r.end]), [["VoteButton", 2, 4], ["other", 5, 5]]);
   assert.deepEqual(touchedLines("@@ -3 +3 @@\n-  return 0;\n+  return 1;\n"), { oldLines: [3], newLines: [3] });
   assert.deepEqual(changedSurface({ file: "src/VoteButton.tsx", diff: "@@ -3 +3 @@\n-  return 0;\n+  return 1;\n", headText: head, baseText: head }).symbols, ["VoteButton"]);
   assert.deepEqual(changedSurface({ file: "app.py", diff: "@@ -2 +2 @@\n-    return 0\n+    return 1\n", headText: "def tally(v):\n    return 1\n", baseText: "def tally(v):\n    return 0\n" }).symbols, ["tally"]);
