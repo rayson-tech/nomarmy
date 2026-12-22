@@ -5,17 +5,22 @@ import path from "node:path";
 import test from "node:test";
 
 import { cliBackendConfigArgs, withCliBackendFsPolicy } from "../lib/cli-backend-policy.mjs";
+import { buildMuseCliBackend } from "../openclaw-plugin/muse-cli/backend.js";
 
-test("withCliBackendFsPolicy: only muse-cli runs with OpenClaw's workspace-only restriction off", () => {
-  const ambient = { tools: { fs: { workspaceOnly: true } }, auth: { kept: true } };
+test("withCliBackendFsPolicy: only muse-cli runs with OpenClaw's workspace-only restriction and sandbox mode off", () => {
+  const ambient = { tools: { fs: { workspaceOnly: true } }, auth: { kept: true }, agents: { defaults: { sandbox: { mode: "all", docker: { network: "none" } } } } };
   const muse = withCliBackendFsPolicy(ambient, "muse-cli/muse-spark-1.3");
   assert.equal(muse.tools.fs.workspaceOnly, false);
+  assert.deepEqual(muse.agents.defaults.sandbox, { mode: "off", docker: { network: "none" } }, "OpenClaw 2026.12.17 refuses a sandboxed run on it");
   assert.deepEqual(muse.auth, { kept: true });
   assert.equal(ambient.tools.fs.workspaceOnly, true, "the ambient config is never modified");
+  assert.equal(ambient.agents.defaults.sandbox.mode, "all");
   for (const ref of ["openai/gpt-6-astra", "claude-cli/claude-opus-5-5", "llama-cpp/gpt-oss-20b", "muse-cli-other/x", null]) {
     assert.equal(withCliBackendFsPolicy(ambient, ref), ambient, `${ref} keeps the restriction`);
   }
   assert.equal(withCliBackendFsPolicy(undefined, "muse-cli/x").tools.fs.workspaceOnly, false);
+  // No bundled OpenClaw tools: with the sandbox mode off they would run on this machine.
+  assert.equal(buildMuseCliBackend().bundleMcp, undefined);
 });
 
 test("cliBackendConfigArgs: a muse-cli test call gets a private config with the restriction off; others get none", () => {
