@@ -6,11 +6,14 @@ import path from "node:path";
 import test from "node:test";
 
 import { gatewayAgentSandboxOps, gatewaySandboxGaps } from "../lib/worker-sandbox.mjs";
-import { gatewayAgentId, gatewayAgentSettings, gatewayResultAsExecResult, runOnGateway, GATEWAY_AGENT_PREFIX, gatewayFailureLine, gatewaySignInMethod, openclawSignInCommand, parseGatewayStatus, leftoverGatewayAgents } from "../lib/openclaw-gateway-route.mjs";
+import { gatewayAgentId, gatewayAgentSettings, gatewayResultAsExecResult, runOnGateway, GATEWAY_AGENT_PREFIX, gatewayFailureLine, gatewaySignInMethod, openclawSignInCommand, parseGatewayStatus, leftoverGatewayAgents, removeEmptyAgentFolders } from "../lib/openclaw-gateway-route.mjs";
 import { loginExpiryIssues } from "../lib/health.mjs";
 import { gatewayRouteIssues } from "../lib/health.mjs";
 import { agentsFileSchema } from "../lib/agents.mjs";
 import { routeForProvider } from "../lib/model-probe.mjs";
+
+// Never this machine's own OpenClaw: cleanup removes empty agent folders from its home.
+process.env.OPENCLAW_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "nomarmy-openclaw-home-"));
 
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "gw-route-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 
@@ -251,4 +254,23 @@ test("health: a stopped or uninstalled Gateway fails Gateway-route jobs", async 
   const missing = await gatewayRouteIssues({ run: run({ service: { loaded: false }, port: { status: "free" } }), openclawCmd: "openclaw", agents });
   assert.deepEqual(missing.map((i) => i.fix), ["openclaw gateway install"]);
   assert.deepEqual(await gatewayRouteIssues({ run: run({ service: { loaded: true, command: {}, runtime: { status: "running" } } }), openclawCmd: "openclaw", agents }), []);
+});
+
+test("a removed Gateway agent's empty folder goes too, and older empty ones are swept; a folder with files stays", async (t) => {
+  const home = tmp(t), agents = path.join(home, "agents");
+  const previous = process.env.OPENCLAW_STATE_DIR;
+  process.env.OPENCLAW_STATE_DIR = home;
+  t.after(() => { process.env.OPENCLAW_STATE_DIR = previous; });
+  const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  const add = (name, { file = false, aged = true } = {}) => {
+    const dir = path.join(agents, name); fs.mkdirSync(dir, { recursive: true });
+    if (file) fs.writeFileSync(path.join(dir, "session.jsonl"), "{}\n");
+    if (aged) fs.utimesSync(dir, old, old);
+  };
+  add("main"); add("nomarmy-job-old"); add("nomarmy-job-kept", { file: true }); add("nomarmy-job-starting", { aged: false });
+  const j = job(t, fakeOpenclaw(), { runningJobIds: [] });
+  add(j.agentId, { aged: false });
+  await j.go();
+  assert.deepEqual(fs.readdirSync(agents).sort(), ["main", "nomarmy-job-kept", "nomarmy-job-starting"]);
+  assert.equal(removeEmptyAgentFolders({ home: path.join(home, "missing") }), 0);
 });
