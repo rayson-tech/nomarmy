@@ -39,7 +39,7 @@ test("modelsToCheck: role and default models on api and subscription agents; nev
   assert.deepEqual(modelsToCheck({ agents, roles, providerOf: (a) => a.provider }), ["meta/muse-spark-1.3", "openai/gpt-6-astra", "openai/gpt-6.1-sol"]);
 });
 
-function fakeUpgrade(t, { channel = "latest", broken = [], failedBefore = [], flakyOnce = [], failUpgrade = false, migrates = false } = {}) {
+function fakeUpgrade(t, { channel = "latest", broken = [], failedBefore = [], flakyOnce = [], failUpgrade = false, migrates = false, refusesRollback = false } = {}) {
   const repairs = [], probes = [], printed = [];
   let installed = PINNED_OPENCLAW_VERSION;
   // migrates: the newer release moves the state to a schema the older can't read.
@@ -54,7 +54,9 @@ function fakeUpgrade(t, { channel = "latest", broken = [], failedBefore = [], fl
     repairs.push({ target: opts.target, exact: opts.exact ?? false, yes: opts.yes });
     // failUpgrade: OpenClaw itself is replaced, then a plugin install fails.
     if (migrates && opts.target === NEWER) migrated = true;
-    if (failUpgrade && opts.target === NEWER) { installed = opts.target; return { ok: false, changed: [`to ${opts.target}`], failed: "plugin", checks: [] }; }
+    // refusesRollback: OpenClaw's updater won't go back, and changes nothing.
+    if (refusesRollback && opts.exact && opts.target !== NEWER) return { ok: false, changed: [], failed: "roll back", checks: [] };
+    if (failUpgrade && opts.target === NEWER && !opts.exact) { installed = opts.target; return { ok: false, changed: [`to ${opts.target}`], failed: "plugin", checks: [] }; }
     installed = opts.target; return { ok: true, changed: [`to ${opts.target}`], checks: [] };
   };
   const flaky = new Set(flakyOnce);
@@ -147,6 +149,19 @@ test("upgradeOpenclaw latest: when the new release migrated the state, a rollbac
   const r2 = await partway.go();
   assert.equal(r2.keptNewer, true);
   assert.deepEqual(partway.repairs.map((r) => r.target), [NEWER, PINNED_OPENCLAW_VERSION, NEWER]);
+});
+
+test("upgradeOpenclaw latest: when OpenClaw refuses to go back, the new release's update is finished instead", async (t) => {
+  // 2026-12-22: "agent database (agent main) has schema 48; target supports 47".
+  const partway = fakeUpgrade(t, { failUpgrade: true, refusesRollback: true });
+  const r = await partway.go();
+  assert.deepEqual([r.ok, r.rolledBack, r.keptNewer], [true, false, true]);
+  assert.deepEqual(partway.repairs.map((x) => x.target), [NEWER, PINNED_OPENCLAW_VERSION, NEWER]);
+  assert.ok(partway.printed.some((line) => line.includes(`couldn't go back to ${PINNED_OPENCLAW_VERSION}, so ${NEWER} is still installed`)));
+  const broke = fakeUpgrade(t, { broken: ["meta/muse-spark-1.3"], refusesRollback: true });
+  const b = await broke.go();
+  assert.deepEqual([b.ok, b.rolledBack, b.keptNewer], [false, false, true]);
+  assert.ok(broke.printed.some((line) => line.includes("move the roles on meta/muse-spark-1.3")));
 });
 
 test("newerOpenclawNote: a model OpenClaw doesn't list may need a newer OpenClaw", () => {

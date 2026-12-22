@@ -646,3 +646,13 @@ test("bundledCatalogModels: setup offers the muse-cli plugin's own models, which
   assert.deepEqual(bundledCatalogModels("openai"), [], "a vendor plugin nomArmy doesn't ship has no bundled list");
   assert.deepEqual(bundledCatalogModels("claude-cli"), []);
 });
+
+test("a command that prints more than 1 MB isn't killed, and passing the limit is named", () => {
+  // 2026-12-22: openclaw doctor --fix passed with 1.2 MB of output; Node's 1 MiB default killed it and the upgrade was rolled back.
+  const print = (bytes) => ["-e", `process.stdout.write("x".repeat(${bytes}))`];
+  const big = runOpenclawCommand(process.execPath, print(3 * 1024 * 1024));
+  assert.equal(big.ok, true); assert.equal(big.stdout.length, 3 * 1024 * 1024);
+  const over = runOpenclawCommand(process.execPath, print(200000), { maxBuffer: 1000 });
+  assert.equal(over.ok, false); assert.equal(over.timedOut, false);
+  assert.match(over.stderr, /nomArmy stopped the command: it printed more than 1000 bytes/);
+});
