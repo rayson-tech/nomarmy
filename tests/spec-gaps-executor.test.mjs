@@ -138,6 +138,7 @@ test("a tests-first job commits failing tests, and the build job is frozen to th
   const weak = await passing.executeJob({ jobId: "tf-weak", task: "x", verification: "quick", testsFirst: true });
   assert.equal(weak.manifest.commit.created, false);
   assert.match(weak.manifest.issues.join("\n"), /already pass on the base/);
+  assert.match(weak.manifest.issues.join("\n"), /or the verification profile doesn't run them \(\S+\)/, "names the files, since a profile that lists its test files skips a new one");
 });
 
 test("the judge runs on a vendor other than the worker's and the General's", async (t) => {
