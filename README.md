@@ -86,6 +86,7 @@ Developed and maintained by Rayson Technologies. This is a beta (`0.1.0-beta`): 
 | [Example setup](https://github.com/rayson-tech/nomarmy/blob/main/docs/setup/example.md) | Claude Code, Codex and an API key, command by command |
 | [Agents and the army](https://github.com/rayson-tech/nomarmy/blob/main/docs/agents-and-army.md) | Where a job can run, who does what, usage limits, picking an agent |
 | [`/feature` runs](https://github.com/rayson-tech/nomarmy/blob/main/docs/feature-runs.md) | A feature end to end, and watching what nomArmy is doing |
+| [Coordinators](https://github.com/rayson-tech/nomarmy/blob/main/docs/coordinators.md) | What the General must do, driving nomArmy from another client, and watching runs from a layer above |
 | [Your repository](https://github.com/rayson-tech/nomarmy/blob/main/docs/your-repo.md) | `.nomarmy.yml`, verification, dependencies, private registries, what nomArmy checks |
 | [Proofs](https://github.com/rayson-tech/nomarmy/blob/main/docs/proofs.md) | Proof checkers as verification, spec-first jobs, escape hatches, evidence strength |
 | [Validators](https://github.com/rayson-tech/nomarmy/blob/main/docs/validators.md) | Optional deeper checks: mutation testing, Jev, a model judge |

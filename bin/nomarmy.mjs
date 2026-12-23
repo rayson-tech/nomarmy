@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { vendorOf } from "../lib/vendor.mjs";
 import { processErrorSummary } from "../lib/process-error.mjs";
+import { loadRun } from "../lib/runs.mjs";
+import { runEvents, runSnapshots } from "../lib/run-progress.mjs";
 import { acknowledgeTrust, collectReviewEvidence, trustSuggestions, reviewTrustLearning, trustAcknowledgment } from "../lib/trust-learning.mjs";
 import { writeTrustScoutBrief, writeTrustProposal, loadTrustProposal, trustProposalOrigins } from "../lib/trust-map.mjs";
 import { fillAcceptance, gatherAcceptanceProposals } from "../lib/acceptance-fill.mjs";
@@ -287,7 +289,7 @@ Usage: nomarmy <command> [options]
                   on latest, update OpenClaw on its own about once a day
                   when no jobs run (on by default), with the same test
                   and rollback; new jobs wait while it runs
-  jobs [--watch|--events [--until-done] [--run <run-id>] [--repo <path>]|--prune|--wait <jobId> [<jobId> ...]|--stop <jobId> [--reason <text>]] [--interval N] [--older-than DAYS]
+  jobs [--watch|--events [--until-done|--until-finished] [--run <run-id>] [--repo <path>]|--prune|--wait <jobId> [<jobId> ...]|--stop <jobId> [--reason <text>]] [--interval N] [--older-than DAYS]
                   what's running across every session (agent, model, phase,
                   last tool call, files changed, heartbeat) and what just
                   finished; --watch redraws every N seconds (default 3);
@@ -308,6 +310,10 @@ Usage: nomarmy <command> [options]
                   comma-separated ids also work
                   (default timeout 1800; --json is supported);
                   --events --repo <path> limits events to one repository;
+                  --events also reports /feature runs: phase changes, a job
+                  at a human gate and its decision, and a General waiting on
+                  you; --events --run <run-id> --until-finished follows one
+                  run through those waits until run_finish closes it;
                   --stop <jobId> stops a running job's worker (no report
                   recovery, no verification), keeping its worktree for
                   continue_from
@@ -3271,7 +3277,34 @@ function pidIsAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
 }
 
-function collectJobs({ recent = 8, runId = null, projectDir = null } = {}) {
+/**
+ * A finished job's record, or its failure record. `cache` (a Map) is for a
+ * caller that looks again every few seconds: a record is parsed again only
+ * when its file changed, and just the fields a listing needs are kept. One
+ * machine's records reached 194 MB.
+ */
+function readJobMeta(dir, cache = null) {
+  const names = ["metadata.json", "failure.json"];
+  if (!cache) return readJsonSafe(path.join(dir, names[0])) ?? readJsonSafe(path.join(dir, names[1]));
+  for (const name of names) {
+    const file = path.join(dir, name);
+    let st;
+    try { st = fs.statSync(file); } catch { continue; }
+    const stamp = `${st.ino}:${st.mtimeMs}:${st.size}`;
+    const had = cache.get(file);
+    if (had?.stamp === stamp) return had.meta;
+    const m = readJsonSafe(file);
+    if (!m) continue; // Mid-write: look again next time.
+    const meta = { jobId: m.jobId, mode: m.mode, outcome: m.outcome, startedAt: m.startedAt, finishedAt: m.finishedAt, projectDir: m.projectDir,
+      labels: m.labels, trust: m.trust, error: m.error, issues: m.issues?.slice?.(0, 1), commit: { created: m.commit?.created === true },
+      worker: { provider: m.worker?.provider }, metrics: { worker_model: m.metrics?.worker_model }, git: { filesChanged: m.git?.filesChanged } };
+    cache.set(file, { stamp, meta });
+    return meta;
+  }
+  return null;
+}
+
+function collectJobs({ recent = 8, runId = null, projectDir = null, cache = null } = {}) {
   const root = jobsRootDir();
   let names = [];
   try { names = fs.readdirSync(root); } catch { return { running: [], recent: [] }; }
@@ -3279,7 +3312,7 @@ function collectJobs({ recent = 8, runId = null, projectDir = null } = {}) {
   const jobs = names.filter((name) => !name.startsWith(".")).map((name) => {
     const dir = path.join(root, name);
     const status = readJsonSafe(path.join(dir, "status.json")) ?? {};
-    const meta = readJsonSafe(path.join(dir, "metadata.json")) ?? readJsonSafe(path.join(dir, "failure.json"));
+    const meta = readJobMeta(dir, cache);
     const lease = readJsonSafe(path.join(agentStateRoot(), "leases", `${name}.json`));
     const jobRunId = meta?.labels?.runId ?? lease?.runId ?? null;
     const jobProjectDir = meta?.projectDir ?? status.projectDir ?? lease?.repo ?? null;
@@ -3328,6 +3361,10 @@ function renderJobs({ running, recent }) {
  * background monitor: the General watches this stream and is woken on
  * each line, instead of polling local_worker_status (each poll costs its
  * seat usage). With --json, one JSON object per line.
+ *
+ * It also reports /feature runs (lib/run-progress.mjs): their phase, jobs at
+ * a human gate, and a General waiting on the operator, so something above
+ * the General can tell "working" from "waiting for a person".
  */
 async function streamJobEvents() {
   const interval = Math.max(1, Number(value("interval", "3")) || 3) * 1000;
@@ -3336,6 +3373,19 @@ async function streamJobEvents() {
   // finished, and eight of these streams were left running for days.
   const untilDone = flag("until-done");
   const runId = value("run");
+  // Stays through the quiet stretches between a run's jobs, and any wait at
+  // a gate, until run_finish closes it.
+  const untilFinished = flag("until-finished");
+  const runsRoot = path.join(agentStateRoot(), "runs");
+  if (untilFinished) {
+    let problem = runId ? null : "--until-finished needs --run <run-id>";
+    if (runId) { try { loadRun(runsRoot, runId); } catch (error) { problem = error.message; } }
+    if (problem) {
+      if (json) out({ error: problem }); else console.error(`nomarmy jobs: ${problem}`);
+      process.exitCode = 2;
+      return;
+    }
+  }
   const projectDir = flag("repo") ? repoDir : null;
   if (!runId && !projectDir) {
     const detail = "watching every job on this machine; use --wait <ids> or --run <id> to scope the watch";
@@ -3349,10 +3399,16 @@ async function streamJobEvents() {
     if (json) console.log(JSON.stringify({ at: new Date().toISOString(), event, jobId: job.jobId, agent: job.agent, model: job.model, phase: job.phase, detail }));
     else console.log(`${new Date().toLocaleTimeString()}  ${event.padEnd(9)} ${job.jobId}  ${job.agent ?? "local"}${job.model ? `/${job.model}` : ""}${detail ? `  ${detail}` : ""}`);
   };
+  const emitRun = ({ event, detail, ...rest }) => {
+    if (json) console.log(JSON.stringify({ at: new Date().toISOString(), event, ...rest, detail }));
+    else console.log(`${new Date().toLocaleTimeString()}  ${event.padEnd(9)} ${rest.runId}${rest.jobId ? `  ${rest.jobId}` : ""}  ${detail}`);
+  };
+  const seenRuns = new Map(), cache = new Map();
   process.on("SIGINT", () => process.exit(0));
   let first = true;
   for (;;) {
-    const { running, recent } = collectJobs({ recent: 20, runId, projectDir });
+    const { running, recent } = collectJobs({ recent: 20, runId, projectDir, cache });
+    const runs = runSnapshots(runsRoot, { records: [...cache.values()].map((x) => x.meta), runId, repo: projectDir });
     const now = new Map([...running, ...recent].map((j) => [j.jobId, j]));
     for (const j of running) {
       const prev = seen.get(j.jobId);
@@ -3368,7 +3424,24 @@ async function streamJobEvents() {
     const pending = (runId || projectDir) ? [...seen].filter(([id, j]) => j.running && !now.has(id)) : [];
     seen.clear();
     for (const [id, j] of [...now, ...pending]) seen.set(id, j);
+    for (const run of runs) {
+      const prev = seenRuns.get(run.runId);
+      seenRuns.set(run.runId, run);
+      // Where things stand at the start: the named run, or a repository's
+      // open ones. The whole machine's old runs would only be noise.
+      if (prev || !first || runId || (projectDir && run.status === "running")) for (const event of runEvents(prev, run)) emitRun(event);
+    }
     first = false;
+    if (untilFinished) {
+      const run = runs[0];
+      // A job still running when its run closed gets its last event first.
+      if (!run || (run.status !== "running" && !running.length && !pending.length)) {
+        emitRun({ event: "done", runId, detail: run ? `the run is ${run.status}` : "the run's record is gone" });
+        return;
+      }
+      await new Promise((r) => setTimeout(r, interval));
+      continue;
+    }
     if (running.length || pending.length) { sawRunning = true; idleSinceMs = Date.now(); }
     else if (untilDone && sawRunning) {
       if (json) console.log(JSON.stringify({ at: new Date().toISOString(), event: "done", detail: "every job seen running has finished" }));
