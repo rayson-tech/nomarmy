@@ -38,6 +38,7 @@ import { notify } from "../lib/notify.mjs";
 import { checkAndRecordHealth } from "../lib/health.mjs";
 import { maybeStartAutoUpdate, resolveNomarmyBin } from "../lib/openclaw-auto-update.mjs";
 import { liveLeases, writeLease, pidAlive } from "../lib/slots.mjs";
+import { RUN_PHASES, readRunProgress, runGates, setRunProgress } from "../lib/run-progress.mjs";
 import { createRun, loadRun, runTotals, finishRun, resolveRunLimits, describeLoweredLimits } from "../lib/runs.mjs";
 import { agentDispatchFields, resolveAgentModel, agentProviderId, describeAgent } from "../lib/agents.mjs";
 import { OUTCOMES, COORDINATOR_STATUS_BY_OUTCOME } from "../lib/outcomes.mjs";
@@ -636,7 +637,7 @@ server.tool("run_start", "Start a /feature run (or reattach to one with `resume`
       note: "This is now the session's active run: every job you dispatch joins it automatically." }, null, 2));
   } catch (error) { return toolText(error.message, true); }
 });
-server.tool("run_status", "A /feature run's limits, what it has used (jobs, api spend, hours), per-agent jobs/spend/tokens, warnings (80% of a limit, paused agents), and its log path. Read-only.", {
+server.tool("run_status", "A /feature run's phase, jobs at a human gate (pending or decided), limits, what it has used (jobs, api spend, hours), per-agent jobs/spend/tokens, warnings (80% of a limit, paused agents), and its log path. Read-only.", {
   run_id: z.string().regex(/^run-[a-z0-9-]{1,80}$/),
 }, async ({ run_id }) => {
   try {
@@ -650,8 +651,18 @@ server.tool("run_status", "A /feature run's limits, what it has used (jobs, api 
       return { jobId: l.jobId, agent: l.agent, model: l.model, role: l.role, phase: status.phase ?? null, startedAt: l.startedAt,
         lastTool: status.lastTool ?? null, filesChangedLive: status.filesChangedLive ?? null, heartbeatAt: status.heartbeatAt ?? null };
     });
-    return toolText(JSON.stringify({ id: run.id, name: run.name, status: run.status, repo: run.repo, createdAt: run.createdAt, limits: run.limits, ...totals, running, pausedAgents: run.pausedAgents, jobs: run.jobs, logPath: run.logPath, summary: run.summary }, null, 2));
+    return toolText(JSON.stringify({ id: run.id, name: run.name, status: run.status, repo: run.repo, createdAt: run.createdAt, progress: readRunProgress(runsRoot, run.id), gates: runGates(loadJobRecords(jobsRoot), run.id), limits: run.limits, ...totals, running, pausedAgents: run.pausedAgents, jobs: run.jobs, logPath: run.logPath, summary: run.summary }, null, 2));
   } catch (error) { return toolText(error.message, true); }
+});
+server.tool("run_update", "Say where a /feature run stands, for whoever watches it from outside this session (nomarmy jobs --events, run_status): call it when the run enters a phase, and with waiting_for right before you stop to ask the operator something, so a watcher can tell working from waiting. Call it again without waiting_for once you carry on. It records only; it never approves a gate.", {
+  run_id: z.string().regex(/^run-[a-z0-9-]{1,80}$/).optional().describe("Default: this session's active run."),
+  phase: z.enum(RUN_PHASES).optional().describe("The phase the run is in now. Left out, it stays as it was."),
+  waiting_for: z.string().min(1).max(500).optional().describe("What you need from the operator, in one sentence they can act on without this session's context."),
+}, async ({ run_id, phase, waiting_for }) => {
+  const id = run_id ?? activeRunId;
+  if (!id) return toolText("no active run: pass run_id, or call run_start first", true);
+  try { return toolText(JSON.stringify({ runId: id, ...setRunProgress(runsRoot, id, { phase, waitingFor: waiting_for }) }, null, 2)); }
+  catch (error) { return toolText(error.message, true); }
 });
 server.tool("run_finish", "Close a /feature run as complete or stopped, with a one-paragraph summary. A closed run admits no more jobs. Nothing is merged: the run's branch still waits for the operator.", {
   run_id: z.string().regex(/^run-[a-z0-9-]{1,80}$/), status: z.enum(["complete", "stopped"]), summary: z.string().min(1).max(4000),

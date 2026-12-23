@@ -59,7 +59,7 @@ What the General uses. Every job takes the same shape: a `task`, optional `accep
 | `repo_evidence` | Deterministic answers (definitions, references, outlines, grep, files) with `[path:line]` on every hit, no model. |
 | `commit_show` | Read-only: what a job or a commit changed. `ref` is a job id (its change against its base, committed or still in its retained worktree) or a commit SHA, branch or tag; `base` compares two commits; `paths` narrows it. Size-capped (`max_bytes`, default 60 KB) with a `TRUNCATED` marker; a file whose diff matches a secret rule is withheld and named. For a General without a shell. |
 | `army` | The General's charter and agent, then this repo's roles and who runs each. |
-| `run_start` / `run_status` / `run_finish` | A `/feature` run: its limits, usage per agent, warnings, paused agents and log. |
+| `run_start` / `run_update` / `run_status` / `run_finish` | A `/feature` run: its phase, jobs at a human gate, limits, usage per agent, warnings, paused agents and log. `run_update` records the phase, or what the General is waiting on the operator for. |
 | `local_worker_capacity` | Context, budgets, memory pressure and what's running. |
 | `local_worker_stop` | Stops a running job's worker (no report recovery, no verification) and keeps its worktree for `continue_from`. Works for any session's job. |
 | `stats` | What the job records show for this repo (or `all_repos`, or another `repo` by name), filtered by `since`, `until`, `role` and `model`; `format: json` for the raw numbers. |
