@@ -37,7 +37,7 @@ import { loadValidators, saveJev, jevEndpoint, JEV_ENDPOINT, removeJev, jevSetti
 import { probeModel, routeForProvider } from "../lib/model-probe.mjs";
 import { OWN_SANDBOX_CLI_BACKENDS, cliBackendConfigArgs } from "../lib/cli-backend-policy.mjs";
 import { ID_RE, AUTH_ENV_NAME_RE, OPENCLAW_PROVIDER_ID_RE, openclawProviderId, isNativeProviderType } from "../lib/dispatch-schema.mjs";
-import { loadAgents, readAgentsFile, writeAgentsFile, agentsConfigPath, apiAgentAsPoolEntry, describeAgent as describeAgentLabel, agentRunsToolsOnHost, agentProviderId, AGENT_KINDS, API_PROVIDER_TYPES, RESERVED_AGENT_NAMES, BUILTIN_LOCAL_AGENT } from "../lib/agents.mjs";
+import { loadAgents, readAgentsFile, writeAgentsFile, agentsConfigPath, apiAgentAsPoolEntry, describeAgent as describeAgentLabel, agentRunsToolsOnHost, agentProviderId, agentModelProvider, AGENT_KINDS, API_PROVIDER_TYPES, RESERVED_AGENT_NAMES, BUILTIN_LOCAL_AGENT } from "../lib/agents.mjs";
 import { generalIdentity, generalVendorResolver, loadArmy, mergeArmy, describeArmy, readArmyFile, updateArmyInFile, assignRoleInFile, parseTargetSpec, armyLayerPath, globalConfigDir, DEFAULT_ARMY, ARMY_PHASES, LOCAL_CONFIG_FILENAME } from "../lib/army.mjs";
 import { parseLlamaUrl } from "../lib/execution.mjs";
 import { setupSteps, formatSetupSteps, runSetupPlaybook } from "../lib/setup-steps.mjs";
@@ -1136,6 +1136,7 @@ function registerProviderWithOpenClaw({ id, provider, model, auth_env: authEnv, 
   // Override point for tests (and for an operator pointing at a specific
   // openclaw binary/path rather than relying on PATH resolution).
   const openclawCmd = process.env.NOMARMY_OPENCLAW_CMD || "openclaw";
+  let defaultModel = null;
   try {
     // Official plugins register under their provider's id (meta, codex,
     // deepseek -- confirmed live), so inspecting by that id is the
@@ -1146,8 +1147,15 @@ function registerProviderWithOpenClaw({ id, provider, model, auth_env: authEnv, 
       spawnSync(openclawCmd, ["plugins", "registry", "--refresh"], { stdio: "ignore" });
     }
     if (!isNative) {
+      // Onboarding makes the new model OpenClaw's default; an agent added
+      // here is one of several, so the operator's default is put back.
+      const before = spawnSync(openclawCmd, ["config", "get", "agents.defaults.model", "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      if (before.status === 0) { try { defaultModel = JSON.parse(before.stdout); } catch { /* none set, or unreadable: nothing to put back */ } }
       execFileSync(openclawCmd, ["onboard", "--non-interactive", "--accept-risk",
         "--custom-base-url", baseUrl, "--custom-model-id", model, "--custom-provider-id", id, "--custom-compatibility", "openai", ...skipFlags], { stdio: "ignore" });
+      if (defaultModel && spawnSync(openclawCmd, ["config", "set", "agents.defaults.model", JSON.stringify(defaultModel), "--strict-json"], { stdio: "ignore" }).status !== 0) {
+        console.log(c.yellow(`⚠ OpenClaw's default model is now ${id}/${model}, and putting back the old one failed. Run: openclaw config set agents.defaults.model '${JSON.stringify(defaultModel)}' --strict-json`));
+      }
     }
     execFileSync(openclawCmd, ["models", "auth", "paste-api-key", "--provider", authProviderId, "--profile-id", `${authProviderId}:nomarmy`],
       { input: `${apiKey}\n`, stdio: ["pipe", "ignore", "ignore"] });
@@ -1769,7 +1777,7 @@ async function addApiAgent(rl, agents) {
   const registered = (await freeOpenclawStateForWrites(rl)) && registerProviderWithOpenClaw({ ...apiAgentAsPoolEntry(name, saved), apiKeyOverride: apiKey });
   if (registered && saved.model) {
     console.log(`\n${c.bold("→")} Test call`);
-    const provId = saved.provider === "openclaw" ? saved.openclaw_provider : ["bedrock", "azure-openai", "openai-compatible"].includes(saved.provider) ? name : saved.provider;
+    const provId = agentModelProvider(name, saved);
     if (probeWorker(provId, saved.model)) console.log(c.green(`✓ ${provId}/${saved.model} answered a real test prompt.`));
     else console.log(c.yellow(`⚠ A real test prompt to ${provId}/${saved.model} didn't come back. Check the model id with \`openclaw models list --provider ${provId}\`.`));
   }
@@ -2123,7 +2131,7 @@ async function prepareGatewayRoute(name, sharedRl = null) {
 }
 
 function probeConfiguredAgent(name, agent) {
-  const provider = agentProviderId(agent);
+  const provider = agentModelProvider(name, agent);
   let model = agent.model;
   let source = "";
   if (!model && provider) {
@@ -2257,7 +2265,7 @@ async function cmdAgentsUpdate() {
   }
 
   if (probe && !Object.keys(changes).length) { probeConfiguredAgent(name, current); return; }
-  if (probe && changes.model && !probeWorker(agentProviderId(current), changes.model)) {
+  if (probe && changes.model && !probeWorker(agentModelProvider(name, current), changes.model)) {
     out({ error: `a real test prompt to ${current.provider}/${changes.model} didn't come back -- nothing was written` });
     process.exit(1);
   }
@@ -3117,7 +3125,7 @@ function checkRoleModel(agentName, model) {
   let agent;
   try { agent = loadAgents(globalConfigDir()).agents[agentName]; } catch { return { status: "unchecked", detail: "agents.yml didn't load" }; }
   if (!agent || agent.kind === "local") return { status: "none" };
-  const provider = agent.kind === "api" ? openclawProviderId(agent) : agent.provider;
+  const provider = agentModelProvider(agentName, agent);
   if (!json) console.log(c.dim(`Checking ${model} against OpenClaw's ${provider} models (a catalog refresh takes a few seconds)...`));
   const listing = runQuiet(openclawCmd(), ["models", "list", "--all", "--refresh"]);
   if (!listing.ok && !listing.out.trim()) return { status: "unchecked", detail: "openclaw isn't reachable" };
@@ -3750,7 +3758,7 @@ async function cmdValidators() {
 async function cmdValidatorsJudge(sub) {
   const agents = loadAgents(globalConfigDir()).agents;
   const resolve = () => judgeSettings({ agents, providerOf: agentProviderId, runsOnHost: agentRunsToolsOnHost });
-  const probe = async (settings) => probeModel({ provider: settings.provider, model: settings.model, stateRoot: process.env.NOMARMY_AGENT_STATE || path.join(os.homedir(), ".local", "share", "nomarmy-local-agents") });
+  const probe = async (settings) => probeModel({ provider: settings.launchProvider ?? settings.provider, model: settings.model, stateRoot: process.env.NOMARMY_AGENT_STATE || path.join(os.homedir(), ".local", "share", "nomarmy-local-agents") });
   if (sub === "add") {
     let agent = value("agent"), model = value("model"), dominantBuilderVendor = null;
     let rl = null;
@@ -3770,7 +3778,7 @@ async function cmdValidatorsJudge(sub) {
     if (!agents[agent]) throw new Error(`"${agent}" isn't an agent in agents.yml. Agents: ${Object.keys(agents).join(", ") || "(none)"}`);
     if (!model) {
       if (!process.stdin.isTTY || json) throw new Error("Usage: nomarmy validators add judge --agent <name> --model <model> [--host-tools]");
-      const listed = catalogModelsFor(agentProviderId(agents[agent]));
+      const listed = catalogModelsFor(agentModelProvider(agent, agents[agent]));
       if (listed.length) {
         console.log(`Models for ${agent}:`);
         listed.forEach((item, index) => console.log(`  ${index + 1}. ${item}`));

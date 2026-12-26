@@ -327,6 +327,7 @@ let stdin = "";
 try { stdin = fs.readFileSync(0, "utf8"); } catch {}
 fs.appendFileSync(process.env.FAKE_OPENCLAW_LOG, JSON.stringify({ argv: process.argv.slice(2), stdin }) + "\\n");
 if (process.argv.slice(2, 5).join(" ") === "models auth list" && process.env.FAKE_OPENCLAW_AUTH) process.stdout.write(process.env.FAKE_OPENCLAW_AUTH);
+if (process.argv.slice(2, 5).join(" ") === "config get agents.defaults.model" && process.env.FAKE_OPENCLAW_DEFAULT_MODEL) process.stdout.write(process.env.FAKE_OPENCLAW_DEFAULT_MODEL);
 process.exit(0);
 `);
   fs.chmodSync(scriptPath, 0o755);
@@ -437,9 +438,11 @@ test("agents add --json --register (custom endpoint) onboards with the REAL mode
     const { exitCode, stdout } = runAgentsCLI(root, [
       "add", "--json", "--register", "--name", "azure-mini", "--kind", "api", "--provider", "azure-openai",
       "--model", "gpt-4o-mini", "--auth-env", "NOMARMY_TEST_KEY_AZURE", "--base-url", "https://my-resource.openai.azure.com",
-    ], { NOMARMY_TEST_KEY_AZURE: "sk-test-azure-secret", ...fake.env });
+    ], { NOMARMY_TEST_KEY_AZURE: "sk-test-azure-secret", FAKE_OPENCLAW_DEFAULT_MODEL: '{"primary":"llama-cpp/mine"}', ...fake.env });
     assert.equal(exitCode, 0, stdout);
-    const [onboardCall, pasteCall] = fake.calls().filter((call) => call.argv.slice(0, 3).join(" ") !== "models auth list");
+    const [getCall, onboardCall, restoreCall, pasteCall] = fake.calls().filter((call) => call.argv.slice(0, 3).join(" ") !== "models auth list");
+    assert.deepEqual(getCall.argv.slice(0, 3), ["config", "get", "agents.defaults.model"]);
+    assert.deepEqual(restoreCall.argv, ["config", "set", "agents.defaults.model", '{"primary":"llama-cpp/mine"}', "--strict-json"], "onboarding makes the new model the default; the operator's is put back");
     assert.ok(onboardCall.argv.some((a) => a === "https://my-resource.openai.azure.com") && onboardCall.argv.some((a) => a === "gpt-4o-mini"));
     assert.deepEqual(pasteCall.argv.slice(0, 3), ["models", "auth", "paste-api-key"]);
     assert.equal(pasteCall.stdin.trim(), "sk-test-azure-secret");
