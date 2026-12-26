@@ -22,6 +22,8 @@ army:
     warn_at: 0.8
 ```
 
+`max_api_usd` needs to know what a job cost. OpenClaw has no prices for a custom endpoint (Bedrock, Azure, any OpenAI-compatible URL), so give that agent a `price` in dollars per million tokens; without one, the run warns that its spend isn't counted.
+
 `max_hours` counts only time when the run has a job running: time between jobs, such as planning, review or a wait at a human gate, doesn't count. The General can lower these for one run, never raise them; to allow more, raise `run_limits` here. When a vendor answers with a usage-limit error, that agent is paused for the rest of the run and the General stops and tells you; it never moves the role to another vendor to get around it. The one limit no tool can see is your coordinator's own seat. If that runs out mid-feature, the run log (kept current after every phase) lets `/feature resume <run-id>` in a fresh session carry on.
 
 **Redoing accepted work after a conflict.** When an accepted job's commit no longer integrates (the branch moved on), the General dispatches a redo on the current head with `reference_commits: [<that job id or commit>]`. The worker can't read git history in its sandbox, so nomArmy hands it each commit as a patch file under `.openclaw/reference/` (never committed; a file matching a secret rule is withheld) and names them in the brief. The General names the job or SHA instead of pasting the diff; to read a change itself, it uses `commit_show`.

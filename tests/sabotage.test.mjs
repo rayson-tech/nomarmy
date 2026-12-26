@@ -255,3 +255,8 @@ test("review round 2: an over-long line in any test language is flagged as not s
   const out = detectTestSabotage({ isTestPathFn: (p) => /_test\.go$/.test(p), changes: [{ status: "A", path: "pkg/x_test.go", addedLines: ["package p", "func TestX(t *testing.T){t.Skip(\"" + "x".repeat(20001) + "\")}"] }] });
   assert.match(out.flags[0], /^not scanned: pkg\/x_test\.go/);
 });
+
+test("isBackupSegment: a second version saved beside the file (a real Bedrock job left calc.js.fixed)", () => {
+  for (const seg of ["calc.js.fixed", "app.py.new", "main.go.rej", "x.test.tsx.patched", "a.ts.tmp2"]) assert.equal(isBackupSegment(seg), true, seg);
+  for (const seg of ["layout.fixed.css", "position.fixed.ts", "whats.new", "fixed.js", "new.py", "data.tmp"]) assert.equal(isBackupSegment(seg), false, seg);
+});

@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { ensureProviderConfig, providerConfigured } from "../lib/openclaw-config.mjs";
+import { ensureProviderConfig, providerConfigured, withBedrockUsage } from "../lib/openclaw-config.mjs";
 import { providerConfigIssues, providerModelIssues } from "../lib/health.mjs";
 
 const dirs = [];
@@ -97,4 +97,15 @@ test("providerModelIssues: flags models a plugin lists that the configured entry
   assert.deepEqual(await providerModelIssues({ agents: {}, openclawConfig: configured, vendors: VENDORS, check }), []);
   assert.deepEqual(await providerModelIssues({ agents, openclawConfig: { models: { providers: {} } }, vendors: VENDORS, check }), [], "a missing entry is providerConfigIssues' job");
   assert.deepEqual(await providerModelIssues({ agents, openclawConfig: configured, vendors: VENDORS, check: async () => ({ changed: false }) }), []);
+});
+
+test("withBedrockUsage: asks Bedrock for token counts, by address, and touches nothing else", () => {
+  const url = (host) => ({ baseUrl: `https://${host}/openai/v1`, models: [{ id: "m" }, { id: "n", compat: { supportsUsageInStreaming: false, maxTokensField: "x" } }] });
+  const config = { models: { mode: "merge", providers: { mine: url("bedrock-runtime.us-east-1.amazonaws.com"), other: url("example.com"), fake: url("bedrock-runtime.us-east-1.amazonaws.com.evil.test"), odd: { baseUrl: "https://bedrock-runtime.eu-west-2.amazonaws.com" } } }, tools: {} };
+  const before = structuredClone(config);
+  const out = withBedrockUsage(config);
+  assert.deepEqual(out.models.providers.mine.models.map((m) => m.compat), [{ supportsUsageInStreaming: true }, { supportsUsageInStreaming: false, maxTokensField: "x" }], "an operator's own setting wins");
+  for (const id of ["other", "fake", "odd"]) assert.deepEqual(out.models.providers[id], before.models.providers[id], id);
+  assert.deepEqual(config, before, "the ambient config isn't mutated");
+  for (const c of [{}, null, { models: {} }]) assert.equal(withBedrockUsage(c), c);
 });
