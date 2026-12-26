@@ -214,9 +214,12 @@ nomArmy doesn't start, stop or size that server: whoever runs it sets its model,
 No GPU, no local build:
 
 ```bash
-export AWS_BEARER_TOKEN_BEDROCK=...   # or configure an AWS profile
+export AWS_BEARER_TOKEN_BEDROCK=...        # a Bedrock API key; an AWS profile alone isn't enough
+export NOMARMY_BEDROCK_REGION=us-east-1   # default eu-west-2; pick one your account may use
 ./install.sh --profile bedrock
 ./e2e.sh --profile bedrock
 ```
+
+Your key stops working when it expires, so use one that outlasts your jobs. nomArmy's run limits don't count this profile's spend, so set a budget alert in AWS. To add Bedrock next to other agents instead, run `nomarmy agents add api` and give the agent a `price`; its spend is then counted.
 
 Enable the models you intend to use in the Bedrock console first. `bedrock-cheap` runs the coordinator on the same open-weight model as the workers: real savings, a materially weaker guarantee (see `policies/reviewer.md`).

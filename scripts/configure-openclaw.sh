@@ -35,7 +35,11 @@ if nomarmy_is_cloud; then
 
   BASE_URL="$NOMARMY_BEDROCK_BASE_URL"
   MODEL_ID="$NOMARMY_WORKER_MODEL"
-  AUTH_CHOICE="$NOMARMY_WORKER_AUTH_CHOICE"
+  # A custom endpoint, registered under the id jobs ask for. The skipped steps
+  # are OpenClaw's own service and channels, which this doesn't use; the key
+  # is saved below, over stdin.
+  ONBOARD=(--auth-choice custom-api-key --custom-provider-id "$PROVIDER" --custom-compatibility openai
+    --skip-daemon --skip-channels --skip-skills --skip-search --skip-hooks --skip-ui --skip-health)
   echo "==> Configuring OpenClaw against Bedrock ($NOMARMY_BEDROCK_REGION), model $MODEL_ID"
 else
   # OpenClaw requires every provider to have an auth profile, including a
@@ -45,7 +49,7 @@ else
   API_KEY="${NOMARMY_LOCAL_PROVIDER_API_KEY:-nomarmy-local-only}"
   BASE_URL="http://$NOMARMY_LLAMA_HOST:$NOMARMY_LLAMA_PORT/v1"
   MODEL_ID="$NOMARMY_MODEL_ALIAS"
-  AUTH_CHOICE="llama-cpp-existing-server"
+  ONBOARD=(--auth-choice llama-cpp-existing-server)
   PROFILE_ID="llama-cpp:nomarmy-local"
   if [[ "$(nomarmy_execution_mode)" == remote ]]; then
     # Someone else runs this server, so its model name and context come from
@@ -80,7 +84,7 @@ else
 fi
 
 openclaw onboard --non-interactive --accept-risk \
-  --auth-choice "$AUTH_CHOICE" \
+  "${ONBOARD[@]}" \
   --custom-base-url "$BASE_URL" \
   --custom-model-id "$MODEL_ID"
 

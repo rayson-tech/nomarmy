@@ -225,7 +225,9 @@ Usage: nomarmy <command> [options]
                             change the model (picked from what OpenClaw
                             lists; a subscription gets a real test call),
                             slot, auth_env, base_url, max_concurrent,
-                            context_window or thinking. Kind, provider and
+                            context_window, thinking or, for an api agent,
+                            its price in dollars per million tokens
+                            (--price-in, --price-out). Kind, provider and
                             owner stay fixed: that's a different agent.
                             --no-model clears the default model, so every
                             role or job names its own.
@@ -1160,7 +1162,7 @@ function registerProviderWithOpenClaw({ id, provider, model, auth_env: authEnv, 
     execFileSync(openclawCmd, ["models", "auth", "paste-api-key", "--provider", authProviderId, "--profile-id", `${authProviderId}:nomarmy`],
       { input: `${apiKey}\n`, stdio: ["pipe", "ignore", "ignore"] });
     console.log(c.green(`✓ Registered "${id}" with OpenClaw.`));
-    console.log(c.yellow(`This project has not run a real job against this specific provider type yet -- run \`openclaw models list --provider ${authProviderId}\` to confirm it registered as expected, then dispatch one real job against this pool before trusting it in production.`));
+    if (!isNative) console.log(c.dim("Run one small job on it before relying on it."));
     return true;
   } catch (error) {
     console.log(c.red(`✗ Registration failed (exit ${error.status ?? "?"}). Run the equivalent \`openclaw onboard\` / \`openclaw models auth paste-api-key --provider ${authProviderId}\` commands by hand to see the real error -- it is not repeated here, since a raw exec error can embed a full child command line and this one is not worth trusting blindly not to.`));
@@ -1760,6 +1762,10 @@ async function addApiAgent(rl, agents) {
   agent.thinking = parseThinkingAnswer(await rl.question(c.bold("Thinking: Y = follow the job's level (default), n = off, or low/medium/high to always use that: ")), true);
   const cw = (await rl.question(c.bold("Context window in tokens (blank = look it up from OpenClaw's catalog): "))).trim();
   if (cw) agent.context_window = Number(cw);
+  if (!info.native) {
+    const price = (await rl.question(c.bold("Price in dollars per million tokens, input then output (e.g. 0.50 1.50; blank = jobs won't count toward the run's spend limit): "))).trim();
+    if (price) { const [i, o] = price.split(/[\s,/]+/).map(Number); agent.price = { input: i, output: o }; }
+  }
 
   let apiKey = null;
   if (!process.env[agent.auth_env]) {
@@ -2024,6 +2030,14 @@ async function addOpenclawSignInAgent(rl, agents, presetKey) {
   console.log(c.dim(`Jobs on it need on_behalf_of: "${owner}".`));
 }
 
+/** --price-in/--price-out, dollars per million tokens; both or neither. */
+function priceFlags() {
+  const [input, output] = [value("price-in"), value("price-out")];
+  if (input === null && output === null) return undefined;
+  if (input === null || output === null) throw new Error("Pass --price-in and --price-out together (dollars per million tokens).");
+  return { input: Number(input), output: Number(output) };
+}
+
 async function cmdAgentsAddJson() {
   const agents = fileAgentsOrExit();
   const name = value("name");
@@ -2044,6 +2058,7 @@ async function cmdAgentsAddJson() {
     }
     const thinking = resolveThinkingFlag();
     if (thinking !== undefined) agent.thinking = thinking;
+    if (kind === "api" && priceFlags()) agent.price = priceFlags();
   }
   if (kind === "subscription" && agent.provider === "openai" && (flag("link-openclaw") || flag("remove-email-profiles"))) {
     if (!readLoginStatus("codex").loggedIn) throw new Error("Confirm Codex CLI login first: codex login");
@@ -2194,7 +2209,7 @@ async function cmdAgentsUpdate() {
   const changes = {};
   let probe = false;
   // Flags alone are enough; without any, it asks field by field.
-  const flagged = ["model", "no-model", "slot", "auth-env", "base-url", "max-concurrent", "context-window", "thinking", "no-thinking", "probe", "route"].some((f) => flag(f));
+  const flagged = ["model", "no-model", "slot", "auth-env", "base-url", "max-concurrent", "context-window", "thinking", "no-thinking", "probe", "route", "price-in", "price-out"].some((f) => flag(f));
   if (json || flagged) {
     const num = (flagName) => (value(flagName) !== null ? Number(value(flagName)) : undefined);
     if (value("model") !== null) changes.model = value("model");
@@ -2205,6 +2220,7 @@ async function cmdAgentsUpdate() {
     if (value("base-url") !== null) changes.base_url = value("base-url");
     if (num("max-concurrent") !== undefined) changes.max_concurrent = num("max-concurrent");
     if (num("context-window") !== undefined) changes.context_window = num("context-window");
+    if (priceFlags()) changes.price = priceFlags();
     const thinking = resolveThinkingFlag();
     if (thinking !== undefined) changes.thinking = thinking;
     if (flag("owner") || value("owner") !== null || value("provider") !== null || value("kind") !== null) {
@@ -2270,6 +2286,11 @@ async function cmdAgentsUpdate() {
     process.exit(1);
   }
   if (changes.route === "gateway" && !(await prepareGatewayRoute(name))) { process.exitCode = 1; return; }
+  // A price belongs to its model: keeping it for a new one would miscount.
+  if (current.price && "model" in changes && changes.model !== current.model && !changes.price) {
+    changes.price = undefined;
+    console.error(c.yellow(`Removed ${name}'s price, which was for ${current.model ?? "its old model"}. Set the new one with --price-in and --price-out.`));
+  }
   const next = { ...current, ...changes };
   for (const [k, v] of Object.entries(next)) if (v === undefined) delete next[k];
   const written = saveAgents({ ...agents, [name]: next });

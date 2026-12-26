@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { activeHours, createRun, describeLoweredLimits, detectUsageLimit, finishRun, loadRun, recordRunJob, resolveRunLimits, runAdmissionProblems, runTotals, DEFAULT_RUN_LIMITS } from "../lib/runs.mjs";
+import { activeHours, apiJobCost, createRun, describeLoweredLimits, detectUsageLimit, finishRun, loadRun, recordRunJob, resolveRunLimits, runAdmissionProblems, runTotals, DEFAULT_RUN_LIMITS } from "../lib/runs.mjs";
 import { armySchema, loadArmy } from "../lib/army.mjs";
 
 const dirs = [];
@@ -135,4 +135,24 @@ test("activeHours: a wait at a human gate doesn't count, and overlapping jobs co
   assert.equal(activeHours(run, { now: Date.parse("2026-09-24T12:00:00Z") }), 2);
   assert.equal(activeHours(run, { now: Date.parse("2026-09-24T12:00:00Z"), inFlight: ["2026-09-24T11:00:00Z"] }), 3);
   assert.deepEqual(runAdmissionProblems({ ...run, limits: { ...LIMITS, max_jobs: 40 } }, { now: Date.parse("2026-09-24T12:00:00Z") }), []);
+});
+
+test("apiJobCost: OpenClaw's figure, else tokens at the agent's price, else unknown", () => {
+  const tokens = { worker_tokens_in: 1_000_000, worker_tokens_out: 500_000, worker_tokens_cache_read: 1_000_000 };
+  const agent = { model: "m", price: { input: 0.5, output: 2 } };
+  assert.equal(apiJobCost({ ...tokens, worker_cost_usd: 3.21 }, { agent }), 3.21);
+  assert.equal(apiJobCost({ ...tokens, worker_cost_usd: 0 }, { agent, model: "m" }), 2, "0 from OpenClaw means it has no price, not free");
+  assert.equal(apiJobCost({ ...tokens, worker_cost_usd: null }, { agent, model: "other" }), null, "the price is the default model's");
+  assert.equal(apiJobCost({ ...tokens, worker_cost_usd: 0 }, { agent: { model: "m" } }), null);
+  assert.equal(apiJobCost({ worker_cost_usd: null }, { agent }), null);
+  assert.equal(apiJobCost(undefined, {}), null);
+});
+
+test("runTotals: an api job whose cost is unknown is called out, not counted as free", () => {
+  const limits = { ...DEFAULT_RUN_LIMITS };
+  const job = (over) => ({ agent: "bedrock", kind: "api", tokens: 900, costUsd: null, ...over });
+  const warn = (jobs) => runTotals({ jobs, limits, pausedAgents: {} }).warnings.filter((w) => /reported no cost/.test(w));
+  assert.match(warn([job(), job({ costUsd: 0 })])[0], /^2 jobs on agent "bedrock" reported no cost.*--price-in/);
+  assert.deepEqual(warn([job({ costUsd: 0.01 }), job({ kind: "subscription" }), job({ tokens: null, outcome: "WORKER_FAILED" }), job({ tokens: 0 })]), []);
+  assert.equal(warn([job({ tokens: null, outcome: "WORKER_DONE" })]).length, 1, "a finished job with no token count was still billed");
 });

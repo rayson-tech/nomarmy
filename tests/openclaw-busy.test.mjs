@@ -13,6 +13,7 @@ const codex = { codex: { kind: "subscription", provider: "openai", model: "gpt-6
 test("openclawStateBusy matches OpenClaw's state-lock refusal and nothing else", () => {
   assert.equal(openclawStateBusy(BUSY), true);
   assert.equal(openclawStateBusy("StateDatabaseOfflineMaintenanceError: ..."), true);
+  assert.equal(openclawStateBusy("read failed at x.json: Error: SQLite read-only worker OpenClaw state has a schema lock held by sqlite-maintenance process 99829, started 2026-12-26T20:18:26.995Z; retry when it finishes."), true, "2026.12's wording, from two jobs starting together");
   assert.equal(openclawStateBusy("No API key found for provider openai"), false);
   assert.equal(openclawStateBusy(undefined), false);
 });

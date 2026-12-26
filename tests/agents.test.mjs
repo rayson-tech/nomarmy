@@ -202,3 +202,10 @@ test("agentRunsToolsOnHost: an unprobed CLI-backed provider is assumed to run on
   for (const provider of ["xai", "openrouter", "clinic", "qwen-cli-plan"]) assert.equal(agentRunsToolsOnHost({ kind: "subscription", provider, owner: "x" }), false, provider);
   assert.equal(agentRunsToolsOnHost({ kind: "api", provider: "openclaw", openclaw_provider: "gemini-cli", auth_env: "K" }), false);
 });
+
+test("an api agent's price: both numbers, never negative or all zero, and api only", () => {
+  const api = (price) => validateAgents({ agents: { b: { kind: "api", provider: "bedrock", model: "m", auth_env: "K", base_url: "https://x/v1", price } } });
+  assert.deepEqual(api({ input: 0.5, output: 1.5 }).data.agents.b.price, { input: 0.5, output: 1.5 });
+  for (const bad of [{ input: 1 }, { input: -1, output: 1 }, { input: 0, output: 0 }, { input: NaN, output: 1 }, 3]) assert.equal(api(bad).ok, false, JSON.stringify(bad));
+  assert.equal(validateAgents({ agents: { s: { kind: "subscription", provider: "openai", owner: "a@example.com", price: { input: 1, output: 1 } } } }).ok, false);
+});
