@@ -40,7 +40,7 @@ import { maybeStartAutoUpdate, resolveNomarmyBin } from "../lib/openclaw-auto-up
 import { liveLeases, writeLease, pidAlive } from "../lib/slots.mjs";
 import { RUN_PHASES, readRunProgress, runGates, setRunProgress } from "../lib/run-progress.mjs";
 import { createRun, loadRun, runTotals, finishRun, resolveRunLimits, describeLoweredLimits } from "../lib/runs.mjs";
-import { agentDispatchFields, resolveAgentModel, agentProviderId, describeAgent } from "../lib/agents.mjs";
+import { agentDispatchFields, resolveAgentModel, agentProviderId, agentModelProvider, describeAgent } from "../lib/agents.mjs";
 import { OUTCOMES, COORDINATOR_STATUS_BY_OUTCOME } from "../lib/outcomes.mjs";
 import { readUsageSnapshots, usageStatus, usageDisplayText, refreshStaleOverLimitReadings } from "../lib/usage-limits.mjs";
 import { modelRefusals } from "../lib/health.mjs";
@@ -696,7 +696,7 @@ server.tool("army", "Who you, the General, are and who you call for what in this
     retryRefusedModelsInBackground(stateRoot, { probeModel });
     const refusals = modelRefusals(stateRoot);
     summary.agents = Object.fromEntries(Object.entries(agents).map(([name, agent]) => {
-      const provider = agentProviderId(agent);
+      const provider = agentModelProvider(name, agent);
       const listed = provider && catalog ? [...catalog.keys()].filter((k) => k.startsWith(`${provider}/`)).map((k) => k.slice(provider.length + 1)) : [];
       const models = listed.filter((m) => !refusals[`${provider}/${m}`]);
       const refusedModels = listed.filter((m) => refusals[`${provider}/${m}`]);

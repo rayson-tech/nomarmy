@@ -111,7 +111,7 @@ A nom gets a writable git worktree inside a Podman sandbox and nothing else: no 
 | Agents: API keys | Live-verified with xAI; other providers built to OpenClaw's documented interface |
 | Agents: subscriptions | ChatGPT (Codex) sandboxed and live-verified; Claude and Muse Code live-verified, but their tools run on the host (scout and review by default) |
 | Local (llama.cpp) profiles | Working |
-| Bedrock | Build and scout jobs live-verified in us-east-1 on gpt-oss-20b and Qwen3-Coder-30B; saving the key through setup and the full `bedrock` profile install aren't yet |
+| Bedrock, as an `api` agent | Live-verified in us-east-1, from saving the key to a verified commit (Qwen3-Coder-30B); a build and a scout also ran on gpt-oss-20b. The full `bedrock` profile install isn't yet |
 | The army and `/feature` | Used daily on nomArmy itself and our own products: 783 jobs from September 18 to October 10, 2026 ([measured results](https://github.com/rayson-tech/nomarmy/blob/main/docs/findings.md)) |
 | Harnesses: Go, Rust, Python, Node and mixed repos; Playwright; fake services | Live-verified offline |
 | Private registries and a verification-only network allowlist | Live-verified; each passed an independent security review |
