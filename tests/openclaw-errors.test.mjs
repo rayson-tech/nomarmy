@@ -31,3 +31,12 @@ test("modelRejectionLine: starts with model_not_found and says how to fix it", (
   assert.match(line, /^model_not_found: openai\/gpt-6-sol: The 'gpt-6-sol' model is not supported/);
   assert.match(line, /nomarmy army assign/);
 });
+
+test("Bedrock refusing a model names the model and gives its reason", () => {
+  // Both messages as Bedrock's OpenAI-compatible endpoint sent them, the first through a real job.
+  const invalid = modelRejection("decision=surface_error reason=format from=bedrock/qwen.not-a-model profile=-\nLLM request rejected: The provided model identifier is invalid\\.", "bedrock/qwen.not-a-model");
+  assert.deepEqual(invalid, { model: "bedrock/qwen.not-a-model", message: "The provided model identifier is invalid." });
+  const unserved = modelRejection("The model doesn't exist or doesn't support this API. Retry your request with a different model ID.", "bedrock/amazon.nova-micro-v1:0");
+  assert.deepEqual(unserved, { model: "bedrock/amazon.nova-micro-v1:0", message: "The model doesn't exist or doesn't support this API." });
+  assert.equal(modelRejection("LLM request rejected: max_tokens is invalid.", "bedrock/x"), null);
+});
