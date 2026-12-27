@@ -20,6 +20,7 @@ function fixture(t) {
   fs.mkdirSync(repo); fs.mkdirSync(jobsRoot, { recursive: true });
   const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   git(repo, "init", "-q", "-b", "main"); git(repo, "config", "core.autocrlf", "false");
+  git(repo, "config", "user.useConfigOnly", "true"); // no name set, as on a fresh machine: archiving mustn't need one
   fs.writeFileSync(path.join(repo, "a.txt"), "one\n"); fs.writeFileSync(path.join(repo, "gone.txt"), "bye\n"); fs.writeFileSync(path.join(repo, ".gitignore"), "ignored/\n");
   git(repo, "add", "."); git(repo, "commit", "-qm", "base");
   const baseSha = git(repo, "rev-parse", "HEAD");
@@ -138,6 +139,7 @@ test("a worktree someone went back to stays", async (t) => {
 
 test("a tampered .git pointer is never followed or removed", async (t) => {
   const f = fixture(t), j = f.job("bad");
+  fs.rmSync(path.join(j.wt, ".git")); // a hidden file on Windows, which can't be overwritten in place
   fs.writeFileSync(path.join(j.wt, ".git"), `gitdir: ${path.join(f.repo, ".git")}\n`);
   assert.match(reason(await f.sweep(), "bad"), /pointer integrity/); assert.ok(fs.existsSync(j.wt));
 });
