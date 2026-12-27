@@ -29,7 +29,7 @@ mutation:
 
 Without this setting, nomArmy still plants up to three mistakes when the revert check can't tell whether a test checks the new code (see [What else nomArmy checks](your-repo.md#what-else-nomarmy-checks)). A mutant that stops the code from loading counts as inconclusive, not caught.
 
-After verification passes on a diff that changed code, nomArmy plants small mistakes in the lines the worker changed, one at a time (`<` to `<=`, `&&` to `||`, `true` to `false`, `18` to `19`), and reruns the job's verification profile on each. Every one should fail. One that still passes means no test checks what that line does, and the job is flagged with the exact line and change:
+After verification passes on a diff that changed code, nomArmy plants small mistakes in the lines the worker changed, one at a time (`<` to `<=`, `&&` to `||`, `true` to `false`, `18` to `19`), and reruns the job's verification profile on each (its [`recheck_commands`](your-repo.md), if it has them), stopping at the first failure where the test runner allows it. Every one should fail. One that still passes means no test checks what that line does, and the job is flagged with the exact line and change:
 
 ```
 MUTANTS SURVIVED: 2 of 4 small mistakes planted in the changed lines still passed profile 'quick',
@@ -41,7 +41,8 @@ That's a live run: a worker's `isAdult(age)` passed verification with tests for 
 - It edits only code, never strings or comments, in JavaScript, TypeScript, Python, Go, Rust, Java, C-family and similar files. No mutation tool needs installing in the sandbox.
 - The worker's file is restored and checked after every mutant; a failed restore blocks the commit.
 - Some mutants can't change behavior at all, so a survivor raises review rather than blocking.
-- It's per repository because it costs a verification run per mutant: keep `mutants` small where your suite is slow.
+- Tests that already failed on the base never count as catching a mistake.
+- It's per repository because it costs a verification run per mutant: where your suite is slow, keep `mutants` small or give the profile `recheck_commands`.
 
 ## Jev
 

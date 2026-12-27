@@ -83,7 +83,7 @@ test("verify is model-free from expansion through admission, execution and repor
     assert.equal(JSON.parse(fs.readFileSync(path.join(r.jobDir, "metadata.json"))).outcome, outcome);
     assert.equal(JSON.parse(fs.readFileSync(path.join(r.jobDir, "status.json"))).phase, "finished");
     const compact = compactJobRecord(r.manifest);
-    assert.deepEqual(Object.keys(compact).sort(), ["jobId", "workerId", "mode", "outcome", "coordinatorStatus", "baseRef", "baseSha", "verification", "elapsedSeconds", "worktreeRetained", "error"].sort());
+    assert.deepEqual(Object.keys(compact).sort(), ["jobId", "workerId", "mode", "outcome", "coordinatorStatus", "baseRef", "baseSha", "verification", "steps", "elapsedSeconds", "worktreeRetained", "error"].sort());
     assert.equal(compact.baseRef, "selected");
     assert.equal(compact.baseSha, "selected-sha");
     assert.equal(formatResult(r), `OUTCOME: ${outcome}\n\n--- VERIFICATION RECORD ---\n${JSON.stringify(compact, null, 2)}\n\nJob artifacts: ${r.jobDir}`);
