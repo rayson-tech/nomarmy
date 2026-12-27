@@ -118,7 +118,7 @@ test('verification egress isolates credentials, networks, redaction and cleanup'
     executor: createPodmanExecutor({ collect }),
   });
   const result = await runner({ cwd, profile: 'quick', jobId: 'egress-test' });
-  assert.deepEqual(Object.keys(result).sort(), ['artifacts', 'artifactsCapped', 'artifactsNote', 'basis', 'detail', 'issues', 'network', 'output', 'reason', 'status']);
+  assert.deepEqual(Object.keys(result).sort(), ['artifacts', 'artifactsCapped', 'artifactsNote', 'basis', 'commandTimes', 'detail', 'issues', 'network', 'output', 'reason', 'status']);
   assert.equal(result.status, 'pass');
   assert.deepEqual(result.network, { allowlist: policy.allow, reached: ["dev-12345.okta.com:443"], credentials: ['OKTA_CLIENT_SECRET'] });
   assert.deepEqual(result.issues, ['verification had network access to dev-12345.okta.com:443, api.stripe.com:80']);

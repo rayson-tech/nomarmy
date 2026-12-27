@@ -608,7 +608,7 @@ export function buildConfigSummary(repoDir, loadConfigFn = loadConfig) {
     return { found: false, valid: null, path: null, profiles: [], elevated: loaded.elevated,
       note: "No .nomarmy.yml in this repository. Every verification/union_verification/verify_regression request will report not_run (not fail) until one is added." };
   }
-  const profiles = Object.entries(loaded.config?.verification ?? {}).map(([name, p]) => ({ name, environment: p.environment ?? "none", commands: p.commands ?? [] }));
+  const profiles = Object.entries(loaded.config?.verification ?? {}).map(([name, p]) => ({ name, environment: p.environment ?? "none", commands: p.commands ?? [], ...(p.recheck_commands ? { recheck_commands: p.recheck_commands } : {}) }));
   return { found: true, valid: true, path: loaded.path, profiles, elevated: loaded.elevated,
     pythonRequirements: loaded.config?.environment?.python?.requirements ?? [],
     usedBy: "every job's sandbox image and every verification, whichever branch the job starts from: this checkout's copy, including uncommitted edits, never the job's own worktree copy",

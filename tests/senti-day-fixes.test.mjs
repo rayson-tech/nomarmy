@@ -98,7 +98,7 @@ test("1: when the base passes, the job's failures are named as its own, not 'bas
 // 2. The worker brief carries the profile's exact commands.
 const brief = (extra) => workerPrompt({ task: "t", acceptance: ["a"], mode: "implement", baseRef: "main", baseSha: "abc", workerId: "w", ...extra });
 
-test("2: the brief lists the profile's commands, environment included, so the worker runs what verification runs", () => {
+test("2: the brief lists the profile's commands, environment included, so its own runs behave as verification’s will", () => {
   const commands = ["cd ui && NODE_OPTIONS=--no-experimental-webstorage npx vitest run", 'export AWS_DEFAULT_REGION=us-east-1; python3 -m pytest $NOMARMY_CHANGED_TEST_FILES -q'];
   const text = brief({ verification: "ui", verificationCommands: commands });
   assert.match(text, /VERIFICATION PROFILE\nui: after you finish, nomArmy runs these exact commands, each from the repository root \(\/workspace\) in a fresh shell/);
