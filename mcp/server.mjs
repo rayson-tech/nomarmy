@@ -1,6 +1,5 @@
 import { criterionIdSchema } from "../lib/acceptance.mjs";
 import { registerJobWorktree, assertRegisteredWorktree } from "../lib/worktree-pointer.mjs";
-import { removeWorktreeEntry } from "../lib/worktree-write.mjs";
 import { createJobRuntime, jobLane, currentMaxPoolWorkers, splitJobsByLane, toolText, refusalText } from "../lib/admission.mjs";
 export { jobLane, currentMaxPoolWorkers, splitJobsByLane, refusalText };
 import { createExecutor, sleep } from "../lib/execute.mjs";
@@ -27,7 +26,7 @@ import { createAgentConfig } from "../lib/agent-config.mjs";
 import { createSelection } from "../lib/selection.mjs";
 import { createServerContext } from "../lib/server-context.mjs";
 import { createProcess, mapLimit } from "../lib/process.mjs";
-import { createGitRecord, parseStatusPorcelainZ, isRuntimeJunk, coordinatorCommitMessage } from "../lib/git-record.mjs";
+import { createGitRecord, isRuntimeJunk, coordinatorCommitMessage } from "../lib/git-record.mjs";
 import { describeBudgets, FRONTIER } from "../lib/budget.mjs";
 import { COORDINATOR_INSTRUCTIONS } from "../lib/coordinator-instructions.mjs";
 import { runQuery, formatCitations, OPS as EVIDENCE_OPS } from "../lib/repo-query.mjs";
@@ -61,7 +60,8 @@ import { SUBSCRIPTION_VENDORS } from "../lib/subscription-setup.mjs";
 import { THINKING_LEVELS } from "../lib/thinking.mjs";
 import { samePath } from "../lib/same-path.mjs";
 import { withWindowsPaths, dropWindowsPath } from "../lib/wsl.mjs";
-import { reclaimSandboxOwnership, worktreeRemovalHint } from "../lib/sandbox-ownership.mjs";
+import { worktreeRemovalHint } from "../lib/sandbox-ownership.mjs";
+import { DEFAULT_KEEP_DAYS, autoSweepWorktrees, describeWorktrees, isProvablyEmptyJob, keepWorktreesDays, keptReasons, releaseSandboxLocks as releaseWorktreeLocks, stripRuntimeJunk as stripWorktreeJunk, sweepWorktrees, worktreeUsage } from "../lib/worktree-cleanup.mjs";
 export { withWindowsPaths };
 
 function coordinatorJson(value) { return JSON.stringify(withWindowsPaths(value), null, 2); }
@@ -571,6 +571,7 @@ server.tool("stats", "What nomArmy's own job records show for this repository (o
     let agentFor = () => null;
     try { agentFor = agentLookup(agentsConfig().agents, agentProviderId); } catch { /* commands name <agent> */ }
     const stats = computeStats(records, { generalVendor: recordGeneralVendorResolver(), repo: repo ? resolveRepo(records, repo) : all_repos ? null : projectDir, sinceMs: parseSince(since), untilMs: parseSince(until), role: role ?? null, model: model ?? null, agentFor });
+    stats.worktrees = await worktreeUsage({ stateRoot, run }).then((u) => ({ ...u, ...describeWorktrees(u) }), () => null);
     return toolText(format === "json" ? JSON.stringify(stats, null, 2) : details ? formatStats(stats) : formatStatsSummary(stats));
   } catch (error) { return toolText(error.message, true); }
 });
@@ -853,27 +854,7 @@ server.tool("local_worker_jobs", "List recent job records for review/recovery, i
   }));
   return toolText(coordinatorJson(rows));
 });
-// The sandbox writes skill/guardrail files under .openclaw/ with permissions
-// meant to stop the SANDBOXED AGENT from deleting them. On macOS, the
-// container engine's bind-mount translation can carry that protection through
-// to the host as an ACE (e.g. "deny delete") that also blocks the host-side
-// coordinator from removing the worktree during cleanup -- observed with
-// Docker Desktop; not yet re-confirmed against Podman specifically, but the
-// fix here is generic (it strips whatever lock is present, from either) so it
-// costs nothing if Podman never reproduces it. By cleanup time the sandbox
-// has already exited, so it is safe to strip here; best-effort and non-fatal,
-// since a worktree with no such lock has nothing to clear.
-async function releaseSandboxLocks(dir) {
-  // Files the sandbox made under a subordinate id (Linux, rootless Podman)
-  // would refuse the chmod below and git's delete alike.
-  reclaimSandboxOwnership(dir);
-  if (process.platform === "darwin") {
-    await run("chmod", ["-R", "-N", dir], { cwd: projectDir }).catch(() => {});
-  } else {
-    await run("chmod", ["-R", "u+rwX", dir], { cwd: projectDir }).catch(() => {});
-    await run("setfacl", ["-R", "-b", dir], { cwd: projectDir }).catch(() => {});
-  }
-}
+const releaseSandboxLocks = (dir) => releaseWorktreeLocks(dir, run, projectDir);
 // metadata.json/failure.json name a job's worktree/branch explicitly once it
 // finishes, but a job interrupted before either was ever written (a server
 // restart mid-run is the common case, since activeJobs is in-memory only)
@@ -885,20 +866,7 @@ export function resolveCleanupTarget({ jobDir, jobId, meta, status }) {
   if (status) return { worktree: path.join(jobDir, "worktree"), branch: status.mode === "implement" ? `agent/${jobId}` : null };
   return null;
 }
-// .npm/, .openclaw/ etc. are the sandbox's own runtime junk (isRuntimeJunk),
-// never real worker output, but `git worktree remove` refuses on ANY
-// untracked file, so a worktree with nothing else left over would otherwise
-// need --force just because of this cruft. Clearing it first lets an
-// ordinary removal succeed when that really is all that's left; a worktree
-// with genuine uncommitted content still requires the caller to pass force.
-export async function stripRuntimeJunk(worktree) {
-  try {
-    const statusOut = await gitRaw(["status", "--porcelain=v1", "-z", "--untracked-files=all"], worktree);
-    for (const entry of parseStatusPorcelainZ(statusOut)) {
-      if (isRuntimeJunk(entry.file)) removeWorktreeEntry(worktree, path.join(worktree, entry.file));
-    }
-  } catch { /* best-effort; falls through to the normal remove attempt */ }
-}
+export const stripRuntimeJunk = (worktree) => stripWorktreeJunk(worktree, gitRaw);
 // `git branch -d` refuses unless <branch> is an ANCESTOR of HEAD -- true for
 // a `git merge`d branch, never true for a cherry-picked one, which is
 // nomArmy's own integration model (the coordinator reviews/corrects before
@@ -921,75 +889,21 @@ export async function isBranchContentIntegrated(branch, cwd) {
   if (lines.length === 0) return true;
   return lines.every((line) => line.startsWith("-"));
 }
-// A job's worktree/branch holds NOTHING worth a human decision when its
-// branch tip is byte-identical to the base SHA it started from (zero
-// commits -- exactly "agent/worker-X tip=c6588ffe already-in-branch", a
-// real finding: 4 such worktrees, 8 hours old, ~164MB, holding only an
-// ISOLATION_PROBE.txt and a stray .venv) AND the live worktree has no
-// uncommitted changes either (a worker that edited files but was never
-// committed still deserves a human look -- retaining THAT is correct, not
-// clutter). Both facts are checked live against Git, never trusted from a
-// stored manifest that could be stale.
-export function isProvablyEmptyJob({ branchTipSha, baseSha, workingTreeDirty }) {
-  if (!branchTipSha || !baseSha) return false; // nothing to compare -- never guess "safe"
-  if (branchTipSha !== baseSha) return false; // real commits exist on this branch
-  return !workingTreeDirty;
-}
-server.tool("local_worker_sweep", "Bulk-reap job worktrees/branches that are PROVABLY EMPTY: the branch's tip is identical to the base SHA it started from (zero commits) AND the worktree has no uncommitted changes left either -- there is nothing here to inspect, recover, or lose. Never removes a worktree holding any real committed or uncommitted work, regardless of age or older_than_hours -- emptiness is what makes it safe, not age. A worktree with real work always stays a deliberate, individual local_worker_cleanup call. Use dry_run first to see what would be reaped.", {
-  older_than_hours: z.number().min(0).default(0).describe("Only consider jobs finished (or, if never finished, last touched) at least this many hours ago. 0 (default) considers every job regardless of age."),
-  delete_branches: z.boolean().default(true).describe("Also delete each reaped job's branch. Safe unconditionally here (never force) -- a branch identical to its base SHA is trivially git's own definition of already-merged."),
-  dry_run: z.boolean().default(false).describe("Report what WOULD be reaped without removing anything."),
-  limit: z.number().int().min(1).max(500).default(200).describe("Maximum number of job directories to examine in one call.")
+export { isProvablyEmptyJob };
+server.tool("local_worker_sweep", "Clear finished jobs' worktrees in this repository. Three kinds are cleared: EMPTY (no commit, no change: worktree and branch go), COMMITTED (clean, its work is on the job's branch: the worktree goes, the branch stays) and LEFTOVERS (uncommitted changes: the changed files, a patch, the branch and the base commit are saved in the job's folder and checked against the worktree first, then the worktree goes). Never touches a running job, a worktree a program is working in or that git has locked, a job another running job is continuing from, or one holding a commit that isn't on any branch. nomArmy also does this on its own after keep_worktrees_days (nomarmy config keep-worktrees). Use dry_run first to see what would go and why the rest stays.", {
+  older_than_hours: z.number().min(0).optional().describe("Only clear jobs that ended at least this many hours ago. Default: any age for empty ones; the keep-worktrees setting (2 days) for the rest. 0 archives and removes even a job that just finished."),
+  delete_branches: z.boolean().default(true).describe("Also delete an EMPTY job's branch (never forced). Branches with commits are always kept."),
+  dry_run: z.boolean().default(false).describe("Report what would be cleared without changing anything."),
+  limit: z.number().int().min(1).max(500).default(200).describe("Clear at most this many in one call. A call also stops after about a minute; notReached says how many are left, so call again.")
 }, async ({ older_than_hours, delete_branches, dry_run, limit }) => {
   await assertRepo();
-  const dirs = fs.readdirSync(ensureJobsRoot(), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort().slice(0, limit);
-  const cutoffMs = older_than_hours > 0 ? Date.now() - older_than_hours * 3600 * 1000 : null;
-  const reaped = [], skipped = [];
-  for (const jobId of dirs) {
-    const jobDir = path.join(jobsRoot, jobId);
-    const metaPath = path.join(jobDir, "metadata.json"), failPath = path.join(jobDir, "failure.json");
-    const p = fs.existsSync(metaPath) ? metaPath : (fs.existsSync(failPath) ? failPath : null);
-    const meta = p ? readJson(p) : null;
-    const target = resolveCleanupTarget({ jobDir, jobId, meta, status: meta ? null : readJson(path.join(jobDir, "status.json")) });
-    if (!target?.worktree || !fs.existsSync(target.worktree)) continue; // nothing here to reap at all
-    const { worktree, branch } = target;
-    try { registerJobWorktree(meta?.worktreePointerBefore ? meta : readJson(path.join(jobDir, "status.json")), { worktree, repoRoot: projectDir }); }
-    catch (error) { skipped.push({ jobId, reason: error.message }); continue; }
-    let finishedAtMs;
-    try { finishedAtMs = meta?.finishedAt ? Date.parse(meta.finishedAt) : fs.statSync(jobDir).mtimeMs; }
-    catch { finishedAtMs = Date.now(); }
-    if (cutoffMs !== null && finishedAtMs > cutoffMs) { skipped.push({ jobId, reason: "younger than older_than_hours" }); continue; }
-    const baseSha = meta?.git?.baseSha ?? meta?.baseSha ?? null;
-    let branchTipSha = null;
-    if (branch) { try { branchTipSha = (await git(["rev-parse", branch], projectDir)).trim(); } catch { branchTipSha = null; } }
-    let workingTreeDirty = true; // never guess "clean" if the check itself failed
-    try {
-      const statusOut = await gitRaw(["status", "--porcelain=v1", "-z", "--untracked-files=all"], worktree);
-      workingTreeDirty = parseStatusPorcelainZ(statusOut).some((e) => !isRuntimeJunk(e.file));
-    } catch { workingTreeDirty = true; }
-    if (!isProvablyEmptyJob({ branchTipSha, baseSha, workingTreeDirty })) {
-      skipped.push({ jobId, reason: !baseSha ? "no recorded base SHA to compare against" : branchTipSha !== baseSha ? "branch has real commits" : "worktree has uncommitted changes" });
-      continue;
-    }
-    if (dry_run) { reaped.push({ jobId, worktree, branch, dryRun: true }); continue; }
-    try {
-      await releaseSandboxLocks(worktree);
-      await stripRuntimeJunk(worktree);
-      assertRegisteredWorktree(worktree);
-      await run("git", ["worktree", "remove", worktree], { cwd: projectDir });
-      let branchDeleted = false;
-      if (delete_branches && branch) {
-        const current = await git(["branch", "--show-current"]);
-        // Identical SHA to its base is trivially git's own ancestor
-        // definition -- plain `-d`, no force needed, ever, here.
-        if (current !== branch) { await run("git", ["branch", "-d", branch], { cwd: projectDir }); branchDeleted = true; }
-      }
-      reaped.push({ jobId, worktree, branch, branchDeleted });
-    } catch (error) {
-      skipped.push({ jobId, reason: `removal failed: ${worktreeRemovalHint(error.message, worktree) ?? error.message}` });
-    }
-  }
-  return toolText(coordinatorJson({ examined: dirs.length, reapedCount: reaped.length, skippedCount: skipped.length, dryRun: dry_run, reaped, skipped }));
+  ensureJobsRoot();
+  const given = older_than_hours === undefined ? null : older_than_hours * 3600000;
+  const swept = await sweepWorktrees({ stateRoot, projectDir, run, dryRun: dry_run, limit, budgetMs: 60000, deleteEmptyBranches: delete_branches,
+    ageMs: given ?? (keepWorktreesDays() ?? DEFAULT_KEEP_DAYS) * 86400000, emptyAgeMs: given ?? 0 });
+  if (swept.alreadyRunning) return toolText("Another session on this machine is clearing worktrees now; try again in a few minutes.");
+  return toolText(coordinatorJson({ examined: swept.examined, notReached: swept.notReached, dryRun: dry_run, reapedCount: swept.removed.length, skippedCount: swept.kept.length,
+    skippedReasons: keptReasons(swept.kept), reaped: swept.removed, skipped: swept.kept.slice(0, 50) }));
 });
 server.tool("local_worker_cleanup", "Remove a retained worker worktree and optionally its agent branch after Claude has reviewed/integrated or deliberately discarded it. Refuses to delete the current branch. A branch whose commits were cherry-picked (not merged) into the current branch -- nomArmy's own integration model -- is recognized as integrated by comparing PATCH CONTENT (git cherry), not git's own ancestry-only check, so a genuinely-integrated job's cleanup does not need force: true. Reserve force for a branch you are actually discarding unintegrated work from.", {
   job_id: z.string().min(1), delete_branch: z.boolean().default(false), force: z.boolean().default(false)
@@ -1105,7 +1019,12 @@ if (isMain) {
     try { maybeStartAutoUpdate({ stateRoot, leasesDir: leasesRoot, projectDir, nomarmyBin: resolveNomarmyBin(path.join(path.dirname(fileURLToPath(import.meta.url)), "..")) }); }
     catch { /* best-effort; health reports a stale OpenClaw */ }
   };
+  // Finished jobs' worktrees, once they're keep_worktrees_days old. Hourly, so
+  // a long backlog clears over a few passes; one session at a time does it.
+  const clearWorktrees = () => autoSweepWorktrees({ stateRoot, run }).catch(() => {});
   setTimeout(() => { runHealth(); autoUpdate(); }, 60000).unref();
+  setTimeout(clearWorktrees, 5 * 60000).unref();
+  setInterval(clearWorktrees, 3600000).unref();
   setInterval(() => { runHealth(); autoUpdate(); }, 6 * 3600000).unref();
   // Catches accumulation from a session that ended without a job ever
   // running again (a crash, a Podman machine restart) rather than waiting

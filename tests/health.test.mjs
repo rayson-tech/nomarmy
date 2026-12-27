@@ -333,3 +333,10 @@ test("baseImageIssues: a missing sandbox image is an error; a Podman that isn't 
   assert.match(own[0].title, /localhost\/mine:1/);
   assert.match(own[0].fix, /unset NOMARMY_AGENT_IMAGE/);
 });
+
+test("kept worktrees: a note at first, a warning once there are enough to slow jobs down", () => {
+  assert.equal(leftoverIssues({ retainedWorktrees: 20 })[0].severity, "info");
+  const [many] = leftoverIssues({ retainedWorktrees: 2662 });
+  assert.equal(many.severity, "warn"); assert.match(many.title, /2662/);
+  assert.equal(many.id, leftoverIssues({ retainedWorktrees: 2700 })[0].id, "a changing count notifies once");
+});
