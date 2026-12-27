@@ -72,4 +72,18 @@ After integrating accepted jobs, preview `nomarmy acceptance fill <run-id> --dry
 - **`run_status`** lists a run's running and finished jobs, with each one's phase, last tool call and files changed so far.
 - **Health checks** run a minute after each server starts and every 6 hours after that: logins about to expire, OpenClaw and plugin versions, roles that can't run, providers missing from OpenClaw's config, models refused on a real job, and storage. `nomarmy health` runs them now.
 
-**Storage** looks after itself. OpenClaw's scratch files (about 1.2 GB for a Codex job) go when each call ends, and each health check removes finished jobs' remaining runtime data after a day (`NOMARMY_AUTO_PRUNE_HOURS`, `0` to turn it off), keeping every job's record and report. `nomarmy jobs --prune --older-than 0` does it for every finished job now.
+### Storage
+
+Storage looks after itself. OpenClaw's scratch files (about 1.2 GB for a Codex job) go when each call ends, and each health check removes finished jobs' remaining runtime data after a day (`NOMARMY_AUTO_PRUNE_HOURS`, `0` to turn it off), keeping every job's record and report. `nomarmy jobs --prune --older-than 0` does it for every finished job now.
+
+**Worktrees** go too, two days after a job ends (`nomarmy config keep-worktrees <days|off>`). About once an hour, one session clears what's due:
+
+- **Work that's committed:** the worktree is removed and the job's branch stays.
+- **Uncommitted changes:** they're saved in the job's folder, under `~/.local/share/nomarmy-local-agents/jobs/<job id>/archive/`, then the worktree is removed. The archive holds the changed files, a patch, and a manifest naming the branch and base commit. nomArmy first checks every saved file against the original, and that the patch gives the same result.
+- **No commit and no change:** the worktree and its empty branch are removed.
+
+To pick archived work up again, run `git worktree add <new folder> <branch>`, then `git apply <archive>/changes.patch` inside it.
+
+These always stay: a running job's worktree, one a running job is continuing from, one a program is working in, one locked with `git worktree lock`, one edited by hand since, and one with a commit no branch holds. So does anything nomArmy can't check or save whole, such as more than 200 MB of uncommitted files. Files your `.gitignore` covers are not saved.
+
+`local_worker_sweep` with `dry_run: true` lists what can go and why the rest stays; without it, it clears them now. `nomarmy stats` shows how many worktrees are kept and about how much disk they use, and warns from 200 worktrees or 20 GB.

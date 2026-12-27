@@ -28,6 +28,7 @@ Every command proposes before it writes: a `[y/N]` prompt, or an explicit flag u
 | `nomarmy config paths` | Where each config file lives. |
 | `nomarmy config openclaw [tested\|latest]` | Which OpenClaw release `nomarmy update`, `nomarmy doctor --fix` and the automatic update keep: `latest` (default), npm's latest with matching vendor plugins, never below tested, or `tested`, the release nomArmy is tested with. On `latest`, your roles' models are test-called before and after; if one that answered stops, OpenClaw and its plugins roll back to the exact earlier release, which is then skipped. If the newer release migrated OpenClaw's state so the earlier one can't read it, it stays on the newer release and names the roles to move. |
 | `nomarmy config openclaw-auto [on\|off]` | On `latest`, whether OpenClaw updates on its own (on by default): about once a day, when no jobs run, a nomArmy session starts `nomarmy doctor --fix --auto` in the background, which runs the same test and rollback. New jobs are refused with "OpenClaw is updating" while it runs. Without an argument, shows the setting and the last automatic update. |
+| `nomarmy config keep-worktrees [days\|off]` | How long a finished job keeps its worktree (2 days by default). See [Storage](feature-runs.md#storage) |
 | `nomarmy config max-jobs [n]` | How many api and subscription jobs run at once, across every session (default 4); with `n`, sets it. Warns when the Podman VM is too small. |
 | `nomarmy model` | Changes the local model. |
 | `nomarmy sizing` | Recommends context, slots and workers. `--check` evaluates the loaded profile; `--noms N` sizes for a count. |
@@ -66,7 +67,7 @@ What the General uses. Every job takes the same shape: a `task`, optional `accep
 | `local_worker_jobs` | Recent job records; `full: true` for the complete manifest. |
 | `local_worker_config` | This repo's verification profiles. |
 | `local_worker_cleanup` | Removes one worktree and branch. Recognizes a cherry-picked branch as integrated by content. |
-| `local_worker_sweep` | Removes worktrees that are provably empty. `dry_run` previews. |
+| `local_worker_sweep` | Clears finished jobs' worktrees in this repository: empty ones, ones whose work is committed (the branch stays), and ones with uncommitted changes (saved first). `dry_run` previews, with the reason each other one stays. |
 
 A job's `mode` is `implement` (edits, then nomArmy verifies and commits), `tests-first` (writes failing tests from the acceptance criteria and nothing else; see below), `spec-first` (writes formal contracts with holes for the build, for code checked by a proof checker; see [Proofs](proofs.md)), `scout` (read-only research, every claim cited as `[path:start-end]` and checked against the base commit) or `decompose` (read-only, proposes independent subtasks for the General to dispatch).
 

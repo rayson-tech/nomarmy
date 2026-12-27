@@ -287,6 +287,11 @@ Usage: nomarmy <command> [options]
                   tested, your roles' models are test-called before and
                   after, and a release that breaks one is rolled back and
                   skipped) or tested (the release nomArmy is tested with)
+  config keep-worktrees [days|off]
+                  how long a finished job keeps its worktree (2 days by
+                  default). After that it's removed: commits stay on the
+                  job's branch, uncommitted changes are saved in the job's
+                  folder first. off leaves them all in place
   config openclaw-auto [on|off]
                   on latest, update OpenClaw on its own about once a day
                   when no jobs run (on by default), with the same test
@@ -3279,14 +3284,30 @@ async function cmdConfigMaxVerifications() {
   else console.log(c.dim("Change it with `nomarmy config max-verifications <n>` (1 to 32), or `off`."));
 }
 
+// `nomarmy config keep-worktrees [days|off]`: how long a finished job keeps its worktree.
+async function cmdConfigKeepWorktrees() {
+  const { keepWorktreesDays, setKeepWorktreesDays } = await import("../lib/worktree-cleanup.mjs");
+  const { limitsPath } = await import("../lib/limits.mjs");
+  const given = argv[2];
+  if (given !== undefined && given !== "off" && !/^\d+(\.\d+)?$/.test(given)) throw new Error(`keep-worktrees must be a number of days or off, got "${given}"`);
+  if (given !== undefined) setKeepWorktreesDays(given === "off" ? null : Number(given));
+  const days = keepWorktreesDays();
+  if (json) return out({ keepWorktreesDays: days, path: limitsPath() });
+  console.log(`${given !== undefined ? c.green("✓ ") : ""}keep-worktrees: ${days === null ? "off" : `${days} day${days === 1 ? "" : "s"}`}`);
+  console.log(c.dim(days === null
+    ? "Finished jobs' worktrees stay until you clear them with local_worker_sweep or local_worker_cleanup."
+    : "After that a finished job's worktree is removed on its own. Its branch stays if it has commits, and uncommitted changes are saved in the job's folder first."));
+}
+
 async function cmdConfig() {
   const sub = argv[1] ?? "paths";
   if (sub === "paths") return cmdConfigPaths();
   if (sub === "max-jobs") return cmdConfigMaxJobs();
   if (sub === "max-verifications") return cmdConfigMaxVerifications();
+  if (sub === "keep-worktrees") return cmdConfigKeepWorktrees();
   if (sub === "openclaw") return cmdConfigOpenclaw();
   if (sub === "openclaw-auto") return cmdConfigOpenclawAuto();
-  throw new Error(`Unknown config subcommand "${sub}". Use: nomarmy config <paths|max-jobs [n]|max-verifications [n|off]|openclaw [tested|latest]|openclaw-auto [on|off]>`);
+  throw new Error(`Unknown config subcommand "${sub}". Use: nomarmy config <paths|max-jobs [n]|max-verifications [n|off]|keep-worktrees [days|off]|openclaw [tested|latest]|openclaw-auto [on|off]>`);
 }
 
 // --- `nomarmy jobs [--watch]`: what's running, from any session -----------
@@ -3649,7 +3670,17 @@ async function shareStats(stats) {
   }
 }
 
-function cmdStats() {
+// Kept job worktrees, for `nomarmy stats`: best-effort, never a reason to fail.
+async function worktreeUsageForCli(stateRoot) {
+  try {
+    const { worktreeUsage, describeWorktrees } = await import("../lib/worktree-cleanup.mjs");
+    const { createProcess } = await import("../lib/process.mjs");
+    const usage = await worktreeUsage({ stateRoot, run: createProcess({ projectDir: repoDir, jobsRoot: path.join(stateRoot, "jobs") }).run });
+    return { ...usage, ...describeWorktrees(usage) };
+  } catch { return null; }
+}
+
+async function cmdStats() {
   const stateRoot = process.env.NOMARMY_AGENT_STATE || path.join(os.homedir(), ".local", "share", "nomarmy-local-agents");
   const records = loadJobRecords(path.join(stateRoot, "jobs"));
   let repo = null;
@@ -3661,6 +3692,7 @@ function cmdStats() {
   let agentFor = () => null;
   try { agentFor = agentLookup(loadAgents(globalConfigDir()).agents, agentProviderId); } catch { /* no agents.yml: commands name <agent> */ }
   const stats = computeStats(records, { generalVendor: generalVendorResolver({ loadArmyFor: (dir) => loadArmy({ projectDir: dir }).army, loadAgents: () => loadAgents(globalConfigDir()).agents, defaultProjectDir: repoDir }), repo, sinceMs: parseSince(value("since")), untilMs: parseSince(value("until")), role: value("role"), model: value("model"), runId: value("run"), agentFor, allSuggestions: flag("all-suggestions") });
+  if (!flag("share") && !flag("badge")) stats.worktrees = await worktreeUsageForCli(stateRoot);
   if (json) return out(stats);
   if (flag("share") || flag("badge")) return shareStats(stats);
   console.log(flag("details") ? formatStats(stats) : formatStatsSummary(stats, { c }));
