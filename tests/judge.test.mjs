@@ -121,6 +121,17 @@ test("askJudge names the call's failure instead of blaming the reply", async (t)
   assert.equal((await askJudge({ provider: "xai", model: "grok-4.7", prompt: "P", stateRoot: root, route: null, exec: prose })).error, "the judge's reply wasn't the JSON asked for");
   const killed = async (file) => file !== "openclaw" ? { stdout: "", stderr: "" } : { error: Object.assign(new Error("killed"), { killed: true }), stdout: "", stderr: "" };
   assert.equal((await askJudge({ provider: "xai", model: "grok-4.7", prompt: "P", stateRoot: root, route: null, exec: killed })).error, "the judge timed out");
+  // OpenClaw prints its Node version warning before the reason.
+  const warned = "openclaw: SECURITY WARNING: Node.js 26.15.0 is below the recommended security patch level. Upgrade to Node 26.15.1+.\nUnknown agent id \"x\".\n";
+  const failing = (when) => async (file, args) => {
+    if (file !== "openclaw") return { stdout: "", stderr: "" };
+    if (args[0] === "config" && args[1] === "get") return { stdout: "true", stderr: "" };
+    return when(args) ? { error: new Error("exit 1"), stdout: "", stderr: warned } : { stdout: "{}", stderr: "" };
+  };
+  const fail = async (route, when) => (await askJudge({ provider: "xai", model: "grok-4.7", prompt: "P", stateRoot: root, route, exec: failing(when) })).error;
+  assert.equal(await fail(null, () => true), "the judge's call failed: Unknown agent id \"x\".");
+  assert.equal(await fail("gateway", (args) => args.includes("--agent") && args[0] === "agent"), "the judge's call failed: Unknown agent id \"x\".");
+  assert.match(await fail("gateway", (args) => args[1] === "add"), /^the judge's call failed: Adding the Gateway agent \S+ failed: Unknown agent id "x"\.$/);
   const noGateway = async (file, args) => {
     if (file !== "openclaw") return { stdout: "", stderr: "" };
     if (args[0] === "config" && args[1] === "get") return { stdout: "true", stderr: "" };
