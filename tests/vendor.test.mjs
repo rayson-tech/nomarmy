@@ -169,6 +169,7 @@ test("independent review review (Grok): hosts are judged by model, unknowns neve
     ["google", "claude-3-5-sonnet@20241022", "anthropic"], ["vertex", "gemini-3", "google"], ["google", "my-tuned-model", "google"],
     ["bedrock", "us.anthropic.claude-sonnet-4-5", "anthropic"], ["openrouter", "anthropic/claude-3.5-sonnet", "anthropic"],
     ["openai-compatible", "chatgpt-4o-latest", "openai"], ["openrouter", "openai/o3-mini", "openai"], ["deepinfra", "openai/gpt-oss-120b", "openai"],
+    ["bedrock", "openai.gpt-oss-120b-1:0", "openai"], ["bedrock", "us.openai.gpt-oss-20b-1:0", "openai"], ["bedrock", "notopenai.gpt-x", "unknown"],
     ["deepinfra", "google/gemma-2-27b-it", "google"], ["OpenAI", null, "openai"], [" Anthropic ", null, "anthropic"],
     ["claude-cli", "qwen-3", "anthropic"],
   ]) assert.equal(vendorOf(provider, model), expected, `${provider}/${model}`);
@@ -176,6 +177,10 @@ test("independent review review (Grok): hosts are judged by model, unknowns neve
   for (const [provider, model] of [["deepinfra", "EleutherAI/gpt-neo-2.7B"], ["deepinfra", "EleutherAI/gpt-j-6b"], ["openrouter", "openbmb/MiniCPM-o2.6"], ["deepinfra", "amused/amused-512"]]) {
     assert.equal(vendorOf(provider, model), "unknown", `${provider}/${model}`);
   }
+  // All on Bedrock: gpt-oss can clear a Qwen build, but not another OpenAI model's.
+  const qwen = "qwen.qwen3-coder-30b-a3b-v1:0", oss = "openai.gpt-oss-120b-1:0";
+  assert.equal(independentlyReviewedByJudge(judge("bedrock", oss), "bedrock", { workerModel: qwen, generalVendor: "anthropic" }), true);
+  assert.equal(independentlyReviewedByJudge(judge("bedrock", oss), "bedrock", { workerModel: "openai.gpt-oss-20b-1:0", generalVendor: "anthropic" }), false);
   // Unknown vendors: a model-less or opaque bedrock reviewer can't clear an Anthropic worker and General.
   for (const model of [null, "arn:aws:bedrock:us-east-1:1:application-inference-profile/abc"]) {
     assert.equal(vendorOf("bedrock", model), "unknown");
