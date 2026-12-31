@@ -67,6 +67,18 @@ test("Codex link rejects missing, email, expired, and mislabeled imports and fai
   }
 });
 
+test("Codex link names a running Gateway as the reason instead of blaming the database", async () => {
+  const said = async (stderr) => {
+    const printed = [];
+    const run = async (cmd, args) => args[0] === "migrate" ? { ok: false, stdout: "SECRET_SENTINEL", stderr } : { ok: true, stdout: JSON.stringify({ profiles: [] }) };
+    assert.equal(await linkCodex({ ...options, run, print: (s) => printed.push(s) }), false);
+    assert.doesNotMatch(printed.join("\n"), /SECRET_SENTINEL/);
+    return printed.at(-1);
+  };
+  assert.match(await said("Cannot admit migrate for codex: This operation requires exclusive offline state ownership."), /Gateway is running.*nomarmy login codex --skip-codex-login/);
+  assert.match(await said("schema mismatch"), /openclaw doctor --fix/);
+});
+
 const agents = { codex: { kind: "subscription", provider: "openai", model: "gpt-6-astra" }, grok: { kind: "api", provider: "xai", model: "grok-4.7" } };
 const facts = { nodeVersion: "v20.11.3", platform: "linux", gitFound: true, gitLongPaths: null, podmanFound: true, podmanInitFound: true, podmanDaemonReachable: true, podmanDaemonError: null, execution: "local", endpoint: { mode: "local", url: "http://127.0.0.1:8080/health", healthy: true, error: null } };
 const grokKey = { id: "xai:nomarmy", provider: "xai", type: "api_key" };
