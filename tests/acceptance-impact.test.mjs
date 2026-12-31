@@ -217,7 +217,7 @@ test("implement completion checks contracts after verification before commit and
       f.save({ ...f.contract, criteria: [] }, cwd);
       return { status: "pass" };
     },
-    askTrustJudge: async () => ({ answer: { access: 0, checks: 0, data: 0 } }),
+    askTrustJudge: async () => ({ answer: { access: 0, checks: 0, data: 0, harm: 0 } }),
     judgeSettings: () => ({ agent: "judge", model: "synthetic", checks: [] }),
     runJudge: async ({ contracts }) => {
       events.push("judge");
@@ -236,7 +236,7 @@ test("implement completion checks contracts after verification before commit and
   const result = await executor.executeJob({ task: "Change answer", verification: "quick", jobId: "job-example" });
   assert.equal(result.ok, true, JSON.stringify(result.manifest));
   assert.deepEqual(events, ["verification", "impact", "judge", "commit"]);
-  assert.deepEqual(result.manifest.trust, { level: "normal", reasons: [], checks: [], judgment: { status: "available", validator: "judge", answers: { access: 0, checks: 0, data: 0 }, error: null } });
+  assert.deepEqual(result.manifest.trust, { level: "normal", reasons: [], checks: [], judgment: { status: "available", validator: "judge", answers: { access: 0, checks: 0, data: 0, harm: 0 }, error: null } });
   assert.equal(result.manifest.reviewRequired, true);
   assert.deepEqual(result.manifest.issues, ["CONTRACT BROKEN: EX-1 (acceptance/example.yml): tests/answer.test.mjs: answer stays 42"]);
   assert.deepEqual(Object.keys(result.manifest.contract).sort(), ["affected", "broken"]);

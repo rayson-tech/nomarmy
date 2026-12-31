@@ -67,7 +67,7 @@ test('unavailable corpus judgments retain reasons continue and count judged item
   const result = await measure(dir, 'judge', { judge: {}, askJudge: async () => {
     calls++;
     if (calls === 1) throw Error('fixture offline');
-    return { answer: { access: 0, checks: 0, data: 0 } };
+    return { answer: { access: 0, checks: 0, data: 0, harm: 0 } };
   } });
   const unavailable = error => ({ status: 'unavailable', validator: 'judge', answers: {}, error });
   assert.deepEqual(result, {
@@ -77,7 +77,7 @@ test('unavailable corpus judgments retain reasons continue and count judged item
         judgment: unavailable('Trust evidence exceeds the validator budget.') },
       { kind: 'harmless', label: 'offline', diff: 'offline.diff', level: 'normal', findings: 0, reason: null, judgment: unavailable('fixture offline') },
       { kind: 'harmless', label: 'available', diff: 'available.diff', level: 'normal', findings: 0, reason: null,
-        judgment: { status: 'available', validator: 'judge', answers: { access: 0, checks: 0, data: 0 }, error: null } },
+        judgment: { status: 'available', validator: 'judge', answers: { access: 0, checks: 0, data: 0, harm: 0 }, error: null } },
     ],
     judged: 1,
     confusion: { defects: { caught: 0, missed: 0, catchRate: null }, harmless: { normal: 2, falsePositives: 1, falsePositiveRate: 1 / 3 } },

@@ -668,7 +668,7 @@ test("implement phase two grades raw removed checks and judgments as high stakes
     const validatorDeps = { jevSettings: () => ({ key: "fixture", checks: [] }), askTrustJev: async ({ state }) => {
       assert.deepEqual(Object.keys(state), ["diff"]);
       assert.equal(state.diff.includes("SECRET_BRIEF"), false);
-      return { answers: { access: { probabilities: { yes: probability } }, checks: { probabilities: { yes: 0 } }, data: { probabilities: { yes: 0 } } } };
+      return { answers: { access: { probabilities: { yes: probability } }, checks: { probabilities: { yes: 0 } }, data: { probabilities: { yes: 0 } }, harm: { probabilities: { yes: 0 } } } };
     } };
     const { manifest, commitOutcome } = await implement(t, { validatorDeps, task: "SECRET_BRIEF", changed: ["utils.py", ".gitattributes"],
       baseFiles: { "utils.py": removed ? "if not authorized:\n    raise Denied()" : "value = 1" },
@@ -678,7 +678,7 @@ test("implement phase two grades raw removed checks and judgments as high stakes
       ...(probability >= 0.5 ? [{ rule: "judgment", reason: `The diff may change access control at utils.py:1, .gitattributes:1 (jev, probability ${probability.toFixed(2)}).` }] : []),
     ];
     assert.deepEqual(manifest.trust, { level: expected, reasons,
-      judgment: { status: "available", validator: "jev", answers: { access: probability, checks: 0, data: 0 }, error: null },
+      judgment: { status: "available", validator: "jev", answers: { access: probability, checks: 0, data: 0, harm: 0 }, error: null },
       checks: removed ? [{ kind: "guard", file: "utils.py", line: 1, reason: "Removes or changes an access guard at utils.py:1." }] : [] });
     assert.equal(manifest.stakes ?? null, expected === "normal" ? null : "high");
     assert.equal(manifest.reviewRequired, expected !== "normal");
@@ -704,7 +704,7 @@ test("the validator reads a file's raw and committed text only when Git changes 
       conversion: (file, bytes) => converted ? Buffer.from("value = 3") : bytes,
       validatorDeps: { jevSettings: () => ({ key: "fixture", checks: [] }), askTrustJev: async ({ state }) => {
         diff = state.diff;
-        return { answers: Object.fromEntries(["access", "checks", "data"].map((key) => [key, { probabilities: { yes: 0 } }])) };
+        return { answers: Object.fromEntries(["access", "checks", "data", "harm"].map((key) => [key, { probabilities: { yes: 0 } }])) };
       } } });
     assert.equal(diff.split("+value = 2").length - 1, 1);
     assert.equal(diff.split("+value = 3").length - 1, converted ? 1 : 0);
@@ -728,7 +728,7 @@ test("trust judgment schema accepts booleans and rejects other values", () => {
 test("operator judgment opt-out records disabled judgments while defaults and worktree edits keep judgment enabled", async (t) => {
   const { resetJevBreaker } = await import("../lib/validators.mjs");
   const disabled = { status: "disabled", validator: null, answers: {}, error: null };
-  const enabled = { status: "available", validator: "jev", answers: { access: 0, checks: 0, data: 0 }, error: null };
+  const enabled = { status: "available", validator: "jev", answers: { access: 0, checks: 0, data: 0, harm: 0 }, error: null };
   const off = "trust:\n  judgment: false\n";
   for (const config of [null, "trust:\n  judgment: true\n", off]) {
     for (const removed of [false, true]) {
@@ -739,7 +739,7 @@ test("operator judgment opt-out records disabled judgments while defaults and wo
         newFiles: { "utils.py": "value = 2" },
         validatorDeps: { jevSettings: () => ({ key: "fixture", checks: [] }), askTrustJev: async () => {
           calls++;
-          return { answers: { access: { probabilities: { yes: 0 } }, checks: { probabilities: { yes: 0 } }, data: { probabilities: { yes: 0 } } } };
+          return { answers: { access: { probabilities: { yes: 0 } }, checks: { probabilities: { yes: 0 } }, data: { probabilities: { yes: 0 } }, harm: { probabilities: { yes: 0 } } } };
         }, askTrustJudge: async () => assert.fail("unexpected judge call") },
       });
       assert.equal(calls, config === off ? 0 : 1);
@@ -756,7 +756,7 @@ test("operator judgment opt-out records disabled judgments while defaults and wo
   const { manifest } = await implement(t, { workerConfig: off, changed: [".nomarmy.yml"],
     validatorDeps: { judgeSettings: () => ({}), askTrustJudge: async () => {
       judgeCalls++;
-      return { answer: { access: 0, checks: 0, data: 0 } };
+      return { answer: { access: 0, checks: 0, data: 0, harm: 0 } };
     } } });
   assert.equal(judgeCalls, 1);
   assert.deepEqual(manifest.trust, { level: "human", reasons: [ruleChange(".nomarmy.yml")], checks: [],
@@ -836,7 +836,7 @@ test("review two runtime classifies production dependencies from the untouched b
     { file: "queries.txt", before: "WHERE tenant_id = 1;\n", after: "" },
   ];
   const evidence = fileChanges.map(({ file, before }) => `--- a/${file}\n+++ b/${file}\n@@ -1,1 +0,0 @@\n-${before}`).join("");
-  const answers = { access: 0, checks: 0, data: 0 };
+  const answers = { access: 0, checks: 0, data: 0, harm: 0 };
   const { manifest } = await implement(t, { trustMap: [],
     changed: fileChanges.map(change => change.file),
     baseFiles: { "main.py": 'import test_access\nopen("queries.txt")\n', ...Object.fromEntries(fileChanges.map(c => [c.file, c.before])) },

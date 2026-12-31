@@ -4,7 +4,7 @@ import { evaluateDiffTrust, splitTrustHunks, trustDiffEvidence, TRUST_EVIDENCE_C
 import { resetJevBreaker } from "../lib/validators.mjs";
 
 const file = (name, chars, text = "x") => ({ file: name, before: "", after: `${text}\n${"y".repeat(chars)}\n` });
-const reply = (p = {}) => ({ answers: Object.fromEntries(["access", "checks", "data"].map(key => [key, { probabilities: { yes: p[key] ?? 0 } }])) });
+const reply = (p = {}) => ({ answers: Object.fromEntries(["access", "checks", "data", "harm"].map(key => [key, { probabilities: { yes: p[key] ?? 0 } }])) });
 async function judge(fileChanges, askJev, extra = {}) {
   resetJevBreaker();
   const sent = [];
@@ -21,7 +21,7 @@ test("a diff over the limit is judged in parts, and one risky part decides", asy
   assert.ok(sent.every(diff => diff.length <= TRUST_EVIDENCE_CHARS && diff.startsWith("--- a/")));
   assert.equal(sent.join(""), trustDiffEvidence(changes), "nothing is lost or sent twice");
   assert.equal(trust.level, "human");
-  assert.deepEqual(trust.judgment, { status: "available", validator: "jev", answers: { access: 0.95, checks: 0, data: 0.3 }, error: null, parts: { judged: 3, total: 3 } });
+  assert.deepEqual(trust.judgment, { status: "available", validator: "jev", answers: { access: 0.95, checks: 0, data: 0.3, harm: 0 }, error: null, parts: { judged: 3, total: 3 } });
   // It names the risky part, not every edit in the diff.
   assert.deepEqual(reasons(trust), [
     `the diff is too large to judge at once (${trustDiffEvidence(changes).length} characters); 3 of 3 parts were judged separately; review it`,
@@ -75,7 +75,7 @@ test("a diff at the limit is one request, and an opted-out or judge-only repo se
   assert.equal(trustDiffEvidence(at).length, TRUST_EVIDENCE_CHARS);
   const one = await judge(at, () => reply());
   assert.equal(one.sent.length, 1);
-  assert.deepEqual(one.trust, { level: "normal", reasons: [], checks: [], judgment: { status: "available", validator: "jev", answers: { access: 0, checks: 0, data: 0 }, error: null } });
+  assert.deepEqual(one.trust, { level: "normal", reasons: [], checks: [], judgment: { status: "available", validator: "jev", answers: { access: 0, checks: 0, data: 0, harm: 0 }, error: null } });
   const big = [file("a.mjs", 40000), file("b.mjs", 40000)];
   assert.equal((await judge(big, () => assert.fail("opted out"), { judgment: false })).trust.judgment.status, "disabled");
   const judged = await judge(big, () => assert.fail("no Jev"), { jev: null, judge: {}, askJudge: async () => assert.fail("not split for a judge") });

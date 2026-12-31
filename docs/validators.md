@@ -138,6 +138,8 @@ A local server keeps your code on your machine, but it only protects you if it c
 | [Kev](https://github.com/jaredpalmer/kev)-4B, local | 8 | 0 |
 | Jev (TypeSafe) | 14 | 0 |
 
+We measured Jev again on 2026-12-31, after splitting the customer data question from the one about secrets, money and operations that can't be undone. It still caught all 14 defects (7 for a person to decide, 7 for review) and sent 3 of the 15 harmless commits to review, none to a person.
+
 Neither local model separated real defects from harmless changes: their scores sat in a narrow middle band (Von 0.30 to 0.54, Kev-4B 0.2 to 0.6) that overlapped the harmless commits, so lowering the threshold only traded catches for false alarms. Larger Kev models (9B, 27B) weren't measured. One team's corpus is not a benchmark; your results will differ.
 
 So don't swap Jev for a local model on faith. Measure it on your own history: build a corpus of diffs that introduced real defects and harmless ones (`scripts/trust-measure.mjs` documents the format), point a throwaway config at the local server, and compare:
