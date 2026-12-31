@@ -1228,13 +1228,16 @@ function gatewayStatusNow() {
 /**
  * True when OpenClaw can save keys and sign-ins now, stopping the Gateway
  * (asked first) if it holds the state. `why` replaces the opening line when
- * the caller already knows the Gateway is in the way.
+ * the caller already knows the Gateway is in the way. `offline`: the write is
+ * refused whenever the Gateway runs (the Codex import), even on an OpenClaw
+ * that can list its sign-ins meanwhile, so that read proves nothing.
  */
-async function freeOpenclawStateForWrites(rl, { why = null, yes = false, retry = null } = {}) {
+async function freeOpenclawStateForWrites(rl, { why = null, yes = false, retry = null, offline = false } = {}) {
   if (gatewayStoppedForSetup) return true;
   if (!why) {
     const probe = runQuiet(openclawCmd(), ["models", "auth", "list", "--json"]);
-    if (probe.ok || !gatewayOwnsState(probe.out)) return true;
+    const blocked = (!probe.ok && gatewayOwnsState(probe.out)) || (offline && gatewayStatusNow()?.running);
+    if (!blocked) return true;
   }
   // With no prompt (--json) this goes to stderr, keeping stdout JSON.
   const say = rl ? console.log : console.error;
@@ -1485,7 +1488,7 @@ function reapProbeSandbox(stateDir) {
  * login is confirmed; other providers link when catalog or auth checks fail.
  */
 async function openclawProviderLogin(vendor, rl) {
-  if (!(await freeOpenclawStateForWrites(rl))) return false;
+  if (!(await freeOpenclawStateForWrites(rl, { offline: vendor === SUBSCRIPTION_VENDORS.codex }))) return false;
   if (vendor === SUBSCRIPTION_VENDORS.codex) return linkCodex({
     run: runQuiet, command: openclawCmd(), isTTY: Boolean(input.isTTY),
     importLogin: flag("link-openclaw"), removeEmailProfiles: flag("remove-email-profiles"),
@@ -1519,7 +1522,7 @@ async function cmdLogin() {
   const rl = input.isTTY ? createInterface({ input, output }) : null;
   let linked = false;
   try {
-    if (!(await freeOpenclawStateForWrites(rl, { yes: flag("yes"), retry: "nomarmy login codex --skip-codex-login --yes" }))) { process.exitCode = 1; return; }
+    if (!(await freeOpenclawStateForWrites(rl, { yes: flag("yes"), offline: true, retry: "nomarmy login codex --skip-codex-login --yes" }))) { process.exitCode = 1; return; }
     linked = await linkCodex({ run: runQuiet, command: openclawCmd(), isTTY: Boolean(rl), importLogin: true,
       removeEmailProfiles: flag("remove-email-profiles"), removeStale: true,
       confirm: (prompt, opts) => confirm(rl, prompt, opts), print: (message) => console.log(c.dim(message)) });
@@ -2067,7 +2070,7 @@ async function cmdAgentsAddJson() {
   }
   if (kind === "subscription" && agent.provider === "openai" && (flag("link-openclaw") || flag("remove-email-profiles"))) {
     if (!readLoginStatus("codex").loggedIn) throw new Error("Confirm Codex CLI login first: codex login");
-    if (!(await freeOpenclawStateForWrites(null))) throw new Error(`OpenClaw's Gateway holds its state, so the Codex login can't be imported; nothing was written. ${GATEWAY_MANUAL_STEPS}.`);
+    if (!(await freeOpenclawStateForWrites(null, { offline: true }))) throw new Error(`OpenClaw's Gateway holds its state, so the Codex login can't be imported; nothing was written. ${GATEWAY_MANUAL_STEPS}.`);
     const linked = await linkCodex({ run: runQuiet, command: openclawCmd(),
       importLogin: flag("link-openclaw"), removeEmailProfiles: flag("remove-email-profiles"), print: (message) => console.error(message) });
     if (!linked) throw new Error(flag("link-openclaw")

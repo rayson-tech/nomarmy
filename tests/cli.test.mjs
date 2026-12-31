@@ -1432,7 +1432,7 @@ if(a[0]==="agent") console.log(JSON.stringify({ok:true,final:"ok"}));`);
     assert.equal(JSON.parse(denied.stdout).error, "Codex import failed; nothing was written.");
     assert.equal(fs.existsSync(path.join(root, "config", "agents.yml")), false);
     // The write check (can OpenClaw take writes with its Gateway up?), then linkCodex's own read.
-    assert.deepEqual(fs.readFileSync(marker, "utf8").trim().split("\n").map(JSON.parse), [["models", "auth", "list", "--json"], ["models", "auth", "list", "--json"]]);
+    assert.deepEqual(fs.readFileSync(marker, "utf8").trim().split("\n").map(JSON.parse), [["models", "auth", "list", "--json"], ["gateway", "status", "--json", "--no-probe"], ["models", "auth", "list", "--json"]]);
     // Removing the email profiles is not consent to the import itself.
     const unconsented = runAgentsCLI(root, [...args.filter((a) => a !== "--link-openclaw"), "--remove-email-profiles"], testEnv);
     assert.equal(unconsented.exitCode, 1);
@@ -1444,10 +1444,10 @@ if(a[0]==="agent") console.log(JSON.stringify({ok:true,final:"ok"}));`);
     assert.doesNotMatch(passed.stdout + passed.stderr, /SECRET_SENTINEL/);
     assert.deepEqual(JSON.parse(passed.stdout).agent, {kind:"subscription",provider:"openai",owner:"person@example.com",max_concurrent:1,thinking:true});
     const calls = fs.readFileSync(marker, "utf8").trim().split("\n").map(JSON.parse);
-    assert.deepEqual(calls.slice(1, 5), [["models", "auth", "list", "--json"], ["models", "auth", "list", "--json"], ["models", "auth", "logout", "openai:person@example.com"], ["models", "auth", "list", "--json"]]);
-    assert.deepEqual(calls[5].slice(0, 4), ["migrate", "apply", "codex", "--from"]);
-    assert.deepEqual(calls[6], ["models", "auth", "list", "--json"]);
-    assert.deepEqual(calls[7].slice(0, 6), ["agent", "exec", "Reply with exactly: ok", "--model", "openai/gpt-6-astra", "--no-auth-env-only"]);
+    assert.deepEqual(calls.slice(1, 6), [["models", "auth", "list", "--json"], ["gateway", "status", "--json", "--no-probe"], ["models", "auth", "list", "--json"], ["models", "auth", "logout", "openai:person@example.com"], ["models", "auth", "list", "--json"]]);
+    assert.deepEqual(calls[6].slice(0, 4), ["migrate", "apply", "codex", "--from"]);
+    assert.deepEqual(calls[7], ["models", "auth", "list", "--json"]);
+    assert.deepEqual(calls[8].slice(0, 6), ["agent", "exec", "Reply with exactly: ok", "--model", "openai/gpt-6-astra", "--no-auth-env-only"]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1476,7 +1476,8 @@ test("health and doctor CLI fail on Codex and model-policy runtime blockers", po
 
 // `nomarmy login codex`: a fake OpenClaw whose Gateway holds its state, as
 // OpenClaw 2026.11's does, so the import only works once it's stopped.
-function fakeGatewayOpenclaw(root) {
+// listsWhileUp: 2026.12 lists sign-ins with the Gateway up but still refuses the import.
+function fakeGatewayOpenclaw(root, { listsWhileUp = false } = {}) {
   const log = path.join(root, "openclaw-calls"), state = path.join(root, "openclaw-state.json");
   const stale = { profileId: "openai:account-old", provider: "openai", type: "oauth", label: "openai:account-old (Codex import)", status: "expired" };
   fs.writeFileSync(state, JSON.stringify({ up: true, profiles: [stale] }));
@@ -1485,7 +1486,7 @@ fs.appendFileSync(${JSON.stringify(log)}, a+"\\n");
 const S=${JSON.stringify(state)}; const s=JSON.parse(fs.readFileSync(S,"utf8")); const save=()=>fs.writeFileSync(S,JSON.stringify(s));
 const owned=()=>{ console.error("Cannot admit models.auth: This operation requires exclusive offline state ownership."); process.exit(1); };
 const asList=()=>s.profiles.map((p)=>({id:p.profileId,provider:p.provider,type:p.type,label:p.label,...(p.expiresAt?{expiresAt:new Date(p.expiresAt).toISOString()}:{}),...(p.status?{status:p.status}:{})}));
-if(a==="models auth list --json") { if(s.up) owned(); console.log(JSON.stringify({profiles:asList()})); }
+if(a==="models auth list --json") { if(s.up && !${listsWhileUp}) owned(); console.log(JSON.stringify({profiles:asList()})); }
 else if(a==="models status --json") console.log(JSON.stringify({auth:{oauth:{profiles:s.profiles}}}));
 else if(a.startsWith("gateway stop")) { s.up=false; save(); console.log("Stopped LaunchAgent"); }
 else if(a==="gateway start") { s.up=true; save(); }
@@ -1508,12 +1509,12 @@ function runLoginCLI(root, args, env) {
   } catch (error) { return { exitCode: error.status ?? 1, stdout: error.stdout ?? "", stderr: error.stderr ?? "" }; }
 }
 
-test("login codex stops the Gateway, imports, removes the expired login, starts it again, then tests", posixStubOnly, () => {
+for (const listsWhileUp of [false, true]) test(`login codex stops the Gateway, imports, removes the expired login, starts it again, then tests${listsWhileUp ? " (sign-ins readable with the Gateway up)" : ""}`, posixStubOnly, () => {
   const root = scratchNomarmyRoot();
   try {
     const codexLog = path.join(root, "codex-calls");
     fakeExecutable(root, "codex", `import fs from "node:fs"; const a=process.argv.slice(2).join(" "); fs.appendFileSync(${JSON.stringify(codexLog)}, a+"\\n"); if(a==="login status") console.log("Logged in using ChatGPT");`);
-    const { openclaw, log, state } = fakeGatewayOpenclaw(root);
+    const { openclaw, log, state } = fakeGatewayOpenclaw(root, { listsWhileUp });
     const result = runLoginCLI(root, ["codex", "--yes"], { NOMARMY_OPENCLAW_CMD: openclaw, NOMARMY_AGENT_STATE: path.join(root, "state") });
     assert.equal(result.exitCode, 0, result.stdout + result.stderr);
     assert.match(fs.readFileSync(codexLog, "utf8"), /^login$/m);
@@ -1530,11 +1531,11 @@ test("login codex stops the Gateway, imports, removes the expired login, starts 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("login codex without a terminal or --yes leaves the Gateway running and says how to go on", posixStubOnly, () => {
+for (const listsWhileUp of [false, true]) test(`login codex without a terminal or --yes leaves the Gateway running and says how to go on${listsWhileUp ? " (sign-ins readable with the Gateway up)" : ""}`, posixStubOnly, () => {
   const root = scratchNomarmyRoot();
   try {
     fakeExecutable(root, "codex", `const a=process.argv.slice(2).join(" "); if(a==="login status") console.log("Logged in using ChatGPT");`);
-    const { openclaw, log, state } = fakeGatewayOpenclaw(root);
+    const { openclaw, log, state } = fakeGatewayOpenclaw(root, { listsWhileUp });
     const result = runLoginCLI(root, ["codex", "--skip-codex-login"], { NOMARMY_OPENCLAW_CMD: openclaw, NOMARMY_AGENT_STATE: path.join(root, "state") });
     assert.equal(result.exitCode, 1, result.stdout);
     assert.match(result.stdout + result.stderr, /Run nomarmy login codex --skip-codex-login --yes to let nomArmy stop it and start it again/);
