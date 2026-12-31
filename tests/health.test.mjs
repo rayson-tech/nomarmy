@@ -138,6 +138,23 @@ test("runHealthChecks accepts hosted mode as an injected parameter for army chec
   assert.deepEqual(local.issues, []);
 });
 
+test("runHealthChecks offers a newer OpenClaw only once ClawHub has the configured vendors' plugins", async () => {
+  const offered = async (code, agents = { codex: { kind: "subscription", provider: "openai", owner: "dev@example.com" } }) => {
+    const run = async (command, args) => {
+      if (command === "curl") return { ok: true, stdout: code, stderr: "" };
+      if (command === "npm" && args[1] === "openclaw") return { ok: true, stdout: "2099.1.2\n", stderr: "" };
+      if (args[0] === "--version") return { ok: true, stdout: "OpenClaw 2099.1.1 (abc)", stderr: "" };
+      return { ok: false, stdout: "", stderr: "" };
+    };
+    const { issues } = await runHealthChecks({ mode: "hosted", run, agents });
+    return issues.some((issue) => issue.id === "openclaw-update:2099.1.2");
+  };
+  assert.equal(await offered("404"), false);
+  assert.equal(await offered("200"), true);
+  assert.equal(await offered("503"), true);
+  assert.equal(await offered("404", {}), true);
+});
+
 test("runHealthChecks emits exact usage warnings for high and over snapshots, but not ok", async () => {
   const now = Date.parse("2026-09-25T12:00:00Z"), reset = now + 3600000;
   const label = new Date(reset).toLocaleString("en-US", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
