@@ -61,7 +61,7 @@ The key is saved to `~/.config/nomarmy/secrets/typesafe.key`, readable only by y
 
 **What we measured** on real job records: every mismatched citation we planted was caught, and the real findings it flagged were real problems (a finding that misread its own cited line; true claims citing the wrong lines). It flagged none of 30 real reports against their own diffs and caught a worker's false claim. A job's checks cost a fraction of a cent.
 
-**What it sends to TypeSafe:** excerpts of your code (findings, cited lines, diffs, worker reports), plus each implement job's diff and its brief at dispatch for nomArmy's trust judgment in every repository. The trust judgment checks for security-sensitive changes (access control, removed checks, personal data, secrets, money). It can only raise a job's review level. Turn it off for a repository with `trust: { judgment: false }` in its `.nomarmy.yml`. A failed or slow call (15 seconds at most) skips Jev for every job for 10 minutes, and a job never spends more than 45 seconds on it.
+**What it sends to TypeSafe:** excerpts of your code (findings, cited lines, diffs, worker reports), plus each implement job's diff and its brief at dispatch for nomArmy's trust judgment in every repository. The trust judgment checks for security-sensitive changes (access control, removed checks, personal data, secrets, money). It can only raise a job's review level. Turn it off for a repository with `trust: { judgment: false }` in its `.nomarmy.yml`. A diff over 60,000 characters is sent in parts and always needs review. A failed or slow call (15 seconds at most) skips Jev for every job for 10 minutes, and neither the checks nor a diff judged in parts takes more than 45 seconds.
 
 ## Running the judgment locally
 
