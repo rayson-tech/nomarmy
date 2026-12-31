@@ -695,6 +695,22 @@ test("implement phase two grades raw removed checks and judgments as high stakes
   assert.equal(manifest.reviewRequired, true);
 });
 
+test("the validator reads a file's raw and committed text only when Git changes it", async (t) => {
+  const { resetJevBreaker } = await import("../lib/validators.mjs");
+  for (const converted of [false, true]) {
+    resetJevBreaker();
+    let diff = null;
+    await implement(t, { changed: ["utils.py"], baseFiles: { "utils.py": "value = 1" }, newFiles: { "utils.py": "value = 2" },
+      conversion: (file, bytes) => converted ? Buffer.from("value = 3") : bytes,
+      validatorDeps: { jevSettings: () => ({ key: "fixture", checks: [] }), askTrustJev: async ({ state }) => {
+        diff = state.diff;
+        return { answers: Object.fromEntries(["access", "checks", "data"].map((key) => [key, { probabilities: { yes: 0 } }])) };
+      } } });
+    assert.equal(diff.split("+value = 2").length - 1, 1);
+    assert.equal(diff.split("+value = 3").length - 1, converted ? 1 : 0);
+  }
+});
+
 test("trust judgment schema accepts booleans and rejects other values", () => {
   for (const judgment of [false, true]) {
     assert.deepEqual(validateConfig({ trust: { judgment } }), {
@@ -819,7 +835,7 @@ test("review two runtime classifies production dependencies from the untouched b
     { file: "test_access.py", before: "assert value\n", after: "" },
     { file: "queries.txt", before: "WHERE tenant_id = 1;\n", after: "" },
   ];
-  const evidence = fileChanges.map(({ file, before }) => `--- a/${file}\n+++ b/${file}\n@@ -1,1 +0,0 @@\n-${before}@@ -1,1 +0,0 @@\n-${before}`).join("");
+  const evidence = fileChanges.map(({ file, before }) => `--- a/${file}\n+++ b/${file}\n@@ -1,1 +0,0 @@\n-${before}`).join("");
   const answers = { access: 0, checks: 0, data: 0 };
   const { manifest } = await implement(t, { trustMap: [],
     changed: fileChanges.map(change => change.file),
