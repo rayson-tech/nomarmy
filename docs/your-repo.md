@@ -52,7 +52,7 @@ trust:
   tenant_columns: [billing_partition, organization_key]
 ```
 
-These names extend the built-ins; a worker's settings cannot override them. When trust judgment is enabled, diff evidence over 60,000 characters requires at least review even though the validator cannot judge it. `trust.judgment: false` in your checkout disables that judgment, but not the deterministic removed-check detector.
+These names extend the built-ins; a worker's settings cannot override them. When trust judgment is enabled, diff evidence over 60,000 characters always requires at least review. Jev judges it in parts of up to 60,000 characters (8 at most) and the highest score for each question counts; the job record says how many parts were judged. A model judge skips a diff that large. `trust.judgment: false` in your checkout disables that judgment, but not the deterministic removed-check detector.
 
 The trust layers are cumulative. The checkout-owned sensitive-path, changed-line-content and CODEOWNERS rules set a deterministic human-level floor. The local removed-check detector (`lib/trust-checks.mjs`) looks for literal guard, denial, middleware, validation, policy and tenant-filter patterns in changed code; a removed-check or bypass finding requires at least review and rises to human when it is within a mapped boundary's reach. Test-file findings remain informational. It is a pattern detector, not a proof that every check or control-flow bypass has been found. The accepted [trust map](trust-map.md) adds review for changes to a mapped symbol or a helper it reaches. Static reach cannot resolve dynamic dispatch, so it is left to the judgment rather than certified safe; unresolved mapped symbols and capped scans require review.
 
