@@ -338,7 +338,7 @@ test("past the pin (the latest channel), a disabled matching plugin is enabled a
   assert.deepEqual(codex(null), {
     id: "openclaw-plugin:codex", ok: false,
     message: "OpenClaw plugin codex is missing, disabled, unreadable, or built for a newer OpenClaw than 2026.12.11.",
-    fix: "openclaw plugins install clawhub:@openclaw/codex@2026.12.11 --force",
+    fix: "nomarmy doctor --fix",
   });
   // Switched off and older than the pin: enabling it isn't enough.
   assert.equal(codex({ enabled: false, version: "2026.9.7", builtWithOpenClawVersion: "2026.9.7" }).fix,
@@ -655,4 +655,32 @@ test("a command that prints more than 1 MB isn't killed, and passing the limit i
   const over = runOpenclawCommand(process.execPath, print(200000), { maxBuffer: 1000 });
   assert.equal(over.ok, false); assert.equal(over.timedOut, false);
   assert.match(over.stderr, /nomArmy stopped the command: it printed more than 1000 bytes/);
+});
+
+test("a plugin version ClawHub doesn't have is installed from npm; any other failure is not", async () => {
+  const go = async (stderr) => {
+    const installs = [], output = [];
+    let plugin = false;
+    const run = (command, args) => {
+      if (args[0] === "--version") return { ok: true, stdout: "OpenClaw 2026.12.25 (9de52b0)", stderr: "" };
+      if (args[0] === "plugins" && args[1] === "install") {
+        installs.push(args);
+        if (args[2].startsWith("clawhub:")) return { ok: false, stdout: "", stderr };
+        plugin = true; return { ok: true, stdout: "Installed plugin: codex", stderr: "" };
+      }
+      if (args[0] === "plugins") return plugin ? { ok: true, stdout: JSON.stringify({ plugin: { id: "codex", version: "2026.12.25", builtWithOpenClawVersion: "2026.12.25", enabled: true } }), stderr: "" } : { ok: false, stdout: "", stderr: "Plugin not found: codex" };
+      if (args[0] === "update") return { ok: true, stdout: JSON.stringify({ migrationWarnings: [] }), stderr: "" };
+      return { ok: false, stdout: "", stderr: "" };
+    };
+    const result = await repairOpenclaw({ run, yes: true, vendors: ["codex"], target: "2026.12.25", print: (l) => output.push(l) });
+    return { result, installs, output: output.join("\n") };
+  };
+  // The message OpenClaw 2026.12.25 printed on 2026-12-31.
+  const missing = await go("Version not found on ClawHub: @openclaw/codex@2026.12.25.");
+  assert.equal(missing.result.ok, true, missing.output);
+  assert.deepEqual(missing.installs, [["plugins", "install", "clawhub:@openclaw/codex@2026.12.25"], ["plugins", "install", "npm:@openclaw/codex@2026.12.25", "--force"]]);
+  assert.match(missing.output, /ClawHub doesn't have @openclaw\/codex@2026\.12\.25; installing the same package from npm\./);
+  const blocked = await go("Plugin blocked by security.installPolicy");
+  assert.equal(blocked.result.ok, false);
+  assert.ok(blocked.installs.every((args) => args[2].startsWith("clawhub:")));
 });

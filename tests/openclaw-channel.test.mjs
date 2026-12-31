@@ -33,6 +33,52 @@ test("resolveOpenclawTarget: the pin for tested; npm's latest, never below the p
   assert.match(skipped.note, /broke a model here and was rolled back/);
 });
 
+// 2026-12-31: OpenClaw 2026.12.25 was on npm, its Codex plugin never reached ClawHub.
+function registries({ latest = "2026.12.25", versions = ["2026.11.36", "2026.12.17", "2026.12.23", "2026.12.24-beta.3", "2026.12.24", "2026.12.25"], onClawhub = ["2026.12.23", "2026.12.24"], clawhub = null } = {}) {
+  const asked = [];
+  const run = (command, args) => {
+    if (command === "curl") {
+      const url = args.at(-1); asked.push(url);
+      return clawhub ?? { ok: true, stdout: onClawhub.some((v) => url.endsWith(`/versions/${v}`)) ? "200" : "404", stderr: "" };
+    }
+    if (args[1] === "openclaw@latest") return { ok: true, stdout: `${latest}\n`, stderr: "" };
+    if (args.join(" ") === "view openclaw versions --json") return versions ? { ok: true, stdout: JSON.stringify(versions), stderr: "" } : { ok: false, stdout: "", stderr: "" };
+    return assert.fail(`${command} ${args.join(" ")}`);
+  };
+  return { run, asked };
+}
+
+test("resolveOpenclawTarget: a release ClawHub lacks the vendor's plugin for is passed over for the newest complete one", () => {
+  const pick = (options, extra = {}) => { const f = registries(options); return { ...resolveOpenclawTarget("latest", { run: f.run, vendors: ["codex"], installed: "2026.12.17", ...extra }), asked: f.asked }; };
+  const found = pick();
+  assert.equal(found.target, "2026.12.24");
+  assert.equal(found.note, "OpenClaw 2026.12.25 is out, but ClawHub doesn't have @openclaw/codex 2026.12.25 yet; using 2026.12.24");
+  assert.equal(found.asked[0], "https://clawhub.ai/api/v1/packages/%40openclaw%2Fcodex/versions/2026.12.25");
+  // Complete: nothing to say.
+  assert.deepEqual((({ target, note }) => ({ target, note }))(pick({ onClawhub: ["2026.12.25"] })), { target: "2026.12.25", note: null });
+  // Already on the newest complete one, or nothing complete is newer: stay.
+  assert.match(pick({}, { installed: "2026.12.24" }).note, /staying on 2026\.12\.24$/);
+  assert.equal(pick({ onClawhub: [] }).target, "2026.12.17");
+  assert.equal(pick({ versions: null }).target, "2026.12.17");
+  // Never one that was rolled back, a prerelease, or anything below the pin.
+  assert.equal(pick({}, { skipped: ["2026.12.24"] }).target, "2026.12.23");
+  assert.equal(pick({ onClawhub: ["2026.12.24-beta.3"] }).target, "2026.12.17");
+  assert.equal(pick({ onClawhub: [] }, { installed: "2026.9.5" }).target, PINNED_OPENCLAW_VERSION);
+  // Already on it: OpenClaw doesn't move, so there's nothing to look up.
+  const ahead = pick({}, { installed: "2026.12.25" });
+  assert.equal(ahead.target, "2026.12.25");
+  assert.deepEqual(ahead.asked, []);
+});
+
+test("resolveOpenclawTarget: an unreachable ClawHub, or no vendor plugin from it, doesn't hold a release back", () => {
+  for (const clawhub of [{ ok: false, stdout: "000", stderr: "" }, { ok: true, stdout: "503", stderr: "" }, { ok: true, stdout: "429", stderr: "" }]) {
+    assert.equal(resolveOpenclawTarget("latest", { run: registries({ clawhub }).run, vendors: ["codex"], installed: "2026.12.17" }).target, "2026.12.25");
+  }
+  const f = registries();
+  assert.equal(resolveOpenclawTarget("latest", { run: f.run, vendors: ["claude", "meta"], installed: "2026.12.17" }).target, "2026.12.25");
+  assert.deepEqual(f.asked, []);
+});
+
 test("modelsToCheck: role and default models on api and subscription agents; never auto or the local model", () => {
   const agents = { codex: { kind: "subscription", provider: "openai", model: "gpt-6-astra" }, muse: { kind: "subscription", provider: "meta" }, local: { kind: "local" } };
   const roles = { "sr-dev": { agent: "codex", model: "gpt-6.1-sol" }, ui: { agent: "codex", model: "auto", modelIsAuto: true }, data: { agent: "muse", model: "muse-spark-1.3" }, jr: { agent: "local", model: "x" } };

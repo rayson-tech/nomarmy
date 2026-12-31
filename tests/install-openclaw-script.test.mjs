@@ -15,7 +15,7 @@ const [major, minor] = process.versions.node.split(".").map(Number);
 const nodeOk = (major === 24 && minor >= 16) || (major === 26 && minor >= 1) || major > 26;
 const skip = process.platform === "win32" ? "fake commands are shell scripts" : !nodeOk && "OpenClaw needs Node 24.16+ or 26.1+, so the script refuses below the pin";
 
-function fakes({ version, globalPrefixWritable = true, codexPlugin = null, npmLatest = null, channel = null }) {
+function fakes({ version, globalPrefixWritable = true, codexPlugin = null, npmLatest = null, channel = null, npmVersions = null, clawhubLacks = null }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nomarmy-openclaw-update-"));
   const globalPrefix = path.join(dir, "global");
   fs.mkdirSync(globalPrefix);
@@ -48,9 +48,14 @@ esac
 echo "$*" >> "${dir}/npm.log"
 case "$1" in
   prefix) echo "${globalPrefix}";;
-  view) cat "${dir}/npm-latest" 2>/dev/null || exit 1;;
+  view) [ "$3" = versions ] && { echo '${JSON.stringify(npmVersions ?? [])}'; exit 0; }; cat "${dir}/npm-latest" 2>/dev/null || exit 1;;
   install) for a; do case "$a" in openclaw@*) echo "\${a#openclaw@}" > "${dir}/version";; esac; done;;
 esac
+`, { mode: 0o755 });
+  // Never the real ClawHub: it has every version but clawhubLacks.
+  fs.writeFileSync(path.join(dir, "curl"), `#!/bin/sh
+for a; do url=$a; done
+case "$url" in */versions/${clawhubLacks ?? "none"}) printf 404;; *) printf 200;; esac
 `, { mode: 0o755 });
   const home = path.join(dir, "home");
   fs.mkdirSync(home);
@@ -147,4 +152,17 @@ test("--update --yes on openclaw: latest installs npm's latest OpenClaw and the 
   const unset = fakes({ version: PINNED_OPENCLAW_VERSION, npmLatest: "2099.1.1" });
   assert.equal(unset.run("--yes").status, 0);
   assert.equal(unset.installed(), "2099.1.1", "with nothing set, latest is the default");
+});
+
+test("--update --yes on latest installs the newest release ClawHub has the vendor plugin for", { skip }, () => {
+  const f = fakes({ version: PINNED_OPENCLAW_VERSION, codexPlugin: PINNED_OPENCLAW_VERSION, npmLatest: "2099.1.2", npmVersions: ["2099.1.1", "2099.1.2-beta.1", "2099.1.2"], clawhubLacks: "2099.1.2" });
+  const r = f.run("--yes");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /OpenClaw 2099\.1\.2 is out, but ClawHub doesn't have @openclaw\/codex 2099\.1\.2 yet; using 2099\.1\.1/);
+  assert.equal(f.installed(), "2099.1.1");
+  assert.deepEqual(f.pluginUpdates(), ["plugins install clawhub:@openclaw/codex@2099.1.1 --force"]);
+  // On it already: silent, and nothing is changed.
+  const again = f.run("--yes");
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(again.stdout, "");
 });
