@@ -129,14 +129,14 @@ test("all job checks forward the local endpoint without changing verdict semanti
     seen.push(request.endpoint);
     return { answers: { support: { choice: "contradicts", probabilities: { contradicts: 0.9 } },
       claims: { choice: "contradicts", probabilities: { contradicts: 0.9 } },
-      access: { probabilities: { yes: 0.1 } }, checks: { probabilities: { yes: 0.2 } }, data: { probabilities: { yes: 0.3 } } } };
+      access: { probabilities: { yes: 0.1 } }, checks: { probabilities: { yes: 0.2 } }, data: { probabilities: { yes: 0.3 } }, harm: { probabilities: { yes: 0.4 } } } };
   };
   assert.deepEqual(await checkScoutCitations({ settings, ask, findings: [{ text: "claim", citations: [{ status: "ok", path: "x", start: 1, end: 1, excerpt: [{ line: 1, text: "x" }] }] }] }),
     { flags: [{ index: 0, verdict: "contradicts", probability: 0.9 }], checked: 1, errors: [], usage: 0, verdicts: [{ index: 0, verdict: "contradicts", probability: 0.9 }] });
   assert.deepEqual(await checkReportClaims({ settings, ask, report: { note: "claim" }, diff: "x" }),
     { flag: { verdict: "contradicts", probability: 0.9 }, verdict: { verdict: "contradicts", probability: 0.9 }, error: null, usage: 0, truncated: false });
   assert.deepEqual(await judgeTrust({ jev: settings, askJev: ask, evidence: "x" }),
-    { status: "available", validator: "jev", answers: { access: 0.1, checks: 0.2, data: 0.3 }, error: null });
+    { status: "available", validator: "jev", answers: { access: 0.1, checks: 0.2, data: 0.3, harm: 0.4 }, error: null });
   assert.deepEqual(seen, Array(3).fill(settings.endpoint));
 });
 

@@ -35,7 +35,7 @@ test("mixed judgment sends only production hunks to Jev and judge", async () => 
   const evidence = production.map(file => `--- a/${file.replaceAll("\\", "\\\\")}\n+++ b/${file.replaceAll("\\", "\\\\")}\n@@ -1,1 +1,1 @@\n-old\n+new\n`).join("");
   for (const validator of ["jev", "judge"]) {
     let calls = 0;
-    const answer = { access: 0, checks: 0, data: 0 };
+    const answer = { access: 0, checks: 0, data: 0, harm: 0 };
     const result = await evaluateDiffTrust({ fileChanges,
       ...(validator === "jev" ? { jev: { key: "fixture" }, askJev: async request => {
         calls++;
@@ -57,7 +57,7 @@ test("excluded docs and tests retain sensitive path content CODEOWNERS and remov
     const production = ["docs/access.py", "foo_test.py", "queries.txt"].includes(file);
     const repository = { files: [{ file: "main.py", source: 'import foo_test\nopen("queries.txt")\n' }], incomplete: false };
     let calls = 0;
-    const answers = { access: 0, checks: 0, data: 0 };
+    const answers = { access: 0, checks: 0, data: 0, harm: 0 };
     const askJev = production ? async request => {
       calls++;
       assert.deepEqual(request.state, { diff: `--- a/${file}\n+++ b/${file}\n@@ -1,2 +1,1 @@\n-if not authorized:\n-    return 403\n+secret token\n` });
@@ -130,7 +130,7 @@ test("unsupported import languages keep test-named production guards judged and 
   for (const file of files) {
     const before = "if (!authorized)\n  return 403\nend\n";
     const fileChanges = [{ file, before, after: "" }];
-    const answers = { access: 0, checks: 0, data: 0 };
+    const answers = { access: 0, checks: 0, data: 0, harm: 0 };
     let calls = 0;
     const result = await evaluateDiffTrust({ fileChanges, jev: { key: "fixture" }, askJev: async request => {
       calls++;

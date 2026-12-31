@@ -8,7 +8,7 @@ import { snapshotTrustFiles } from "../lib/trust-files.mjs";
 
 const descriptions = { guard: "an access guard", middleware: "authentication or permission middleware", validation: "an assertion or validation", "tenant-filter": "a tenant or ownership filter" };
 const finding = (kind, file, line = 1) => ({ kind, file, line, reason: `Removes or changes ${descriptions[kind]} at ${file}:${line}.` });
-const answers = { access: 0, checks: 0, data: 0 };
+const answers = { access: 0, checks: 0, data: 0, harm: 0 };
 const available = { status: "available", validator: "judge", answers, error: null };
 const skipped = { status: "skipped: no production code", validator: null, answers: {}, error: null };
 const expected = (checks, judgment = available) => ({ level: checks.length ? "review" : "normal", checks, judgment,
